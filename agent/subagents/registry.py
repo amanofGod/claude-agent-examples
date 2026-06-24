@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 from pathlib import Path
 
 from .spec import SubagentSpec
@@ -75,6 +76,84 @@ _DEFAULT_PROMPT = (
     "- 你不能再派遣其他小太监, 所有差事自己跑工具完成。"
 )
 
+_HK_BOSS_SPECS: dict[str, dict] = {
+    "shifu": {
+        "description": "师爷。需求分析、方案规划、任务拆解。不动手，只动脑。",
+        "tool_names": ("load_skill", "read_file", "glob", "grep"),
+        "max_turns": 12,
+    },
+    "daozai": {
+        "description": "刀仔。代码实现、修 bug、开发执行。能读能写能跑命令。",
+        "tool_names": (
+            "run_command", "web_fetch", "load_skill",
+            "read_file", "write_file", "edit_file", "glob", "grep",
+        ),
+        "max_turns": 20,
+    },
+    "guizai": {
+        "description": "鬼仔。外部资料搜索、网页/API 文档查询。只查不改。",
+        "tool_names": (
+            "run_command", "web_fetch", "load_skill",
+            "read_file", "glob", "grep",
+        ),
+        "max_turns": 15,
+    },
+    "zhangfang": {
+        "description": "账房。跑测试、统计、结果核对。用数据说话。",
+        "tool_names": ("run_command", "read_file", "glob", "grep"),
+        "max_turns": 12,
+    },
+    "chuanlingrong": {
+        "description": "传令荣。多 Agent 协调、任务分派建议。统筹全局。",
+        "tool_names": ("load_skill", "read_file", "glob", "grep"),
+        "max_turns": 10,
+    },
+    "chashudong": {
+        "description": "查数东。FTP 作业检查、文件扫描、提交状态核验。",
+        "tool_names": ("run_command", "read_file", "glob", "grep"),
+        "max_turns": 12,
+    },
+    "shoumenhui": {
+        "description": "守门辉。安全检查、密钥泄露检查、.env 检查。只查不改。",
+        "tool_names": ("run_command", "read_file", "glob", "grep"),
+        "max_turns": 10,
+    },
+    "aqiang": {
+        "description": "阿强。轻量跑腿，只做简单命令和文件确认。最快回来。",
+        "tool_names": ("run_command", "read_file", "glob", "grep"),
+        "max_turns": 8,
+    },
+}
+
+_HK_BOSS_ALIASES = {
+    "aming": "aqiang",
+    "师爷": "shifu",
+    "刀仔": "daozai",
+    "鬼仔": "guizai",
+    "账房": "zhangfang",
+    "传令荣": "chuanlingrong",
+    "查数东": "chashudong",
+    "守门辉": "shoumenhui",
+    "阿强": "aqiang",
+    "阿明": "aqiang",
+}
+
+
+def _get_active_specs() -> tuple[dict[str, dict], dict[str, str]]:
+    """Return (specs, aliases) based on AGENT_PERSONA env var."""
+    persona = os.environ.get("AGENT_PERSONA", "").strip().lower()
+    if persona == "hk_boss":
+        return _HK_BOSS_SPECS, _HK_BOSS_ALIASES
+    return _BUILTIN_SPECS, _ALIASES
+
+
+def _get_templates_subdir() -> str:
+    """Return the subdirectory name for subagent templates."""
+    persona = os.environ.get("AGENT_PERSONA", "").strip().lower()
+    if persona == "hk_boss":
+        return "hk_boss"
+    return ""
+
 
 class SubagentRegistry:
     """从 templates/subagents/{name}.md 读取 system prompt, 与代码内置的
@@ -87,12 +166,24 @@ class SubagentRegistry:
         self.templates_dir = Path(templates_dir)
         self._skills_loader = skills_loader
         self._specs: dict[str, SubagentSpec] = {}
+        self._active_specs, self._active_aliases = _get_active_specs()
         self._load_all()
 
     def _load_all(self) -> None:
-        for name, cfg in _BUILTIN_SPECS.items():
-            prompt_file = self.templates_dir / f"{name}.md"
-            if prompt_file.exists():
+        subdir = _get_templates_subdir()
+        for name, cfg in self._active_specs.items():
+            # Try persona-specific template first, then default
+            prompt_file = None
+            if subdir:
+                candidate = self.templates_dir / subdir / f"{name}.md"
+                if candidate.exists():
+                    prompt_file = candidate
+            if prompt_file is None:
+                candidate = self.templates_dir / f"{name}.md"
+                if candidate.exists():
+                    prompt_file = candidate
+
+            if prompt_file:
                 system_prompt = prompt_file.read_text(encoding="utf-8").strip()
             else:
                 system_prompt = _DEFAULT_PROMPT
@@ -115,7 +206,7 @@ class SubagentRegistry:
             )
 
     def resolve_name(self, name: str) -> str:
-        return _ALIASES.get(name, name)
+        return self._active_aliases.get(name, name)
 
     def get(self, name: str) -> SubagentSpec | None:
         return self._specs.get(self.resolve_name(name))
@@ -123,11 +214,11 @@ class SubagentRegistry:
     def names(self, *, include_aliases: bool = False) -> list[str]:
         names = set(self._specs.keys())
         if include_aliases:
-            names.update(_ALIASES.keys())
+            names.update(self._active_aliases.keys())
         return sorted(names)
 
     def aliases(self) -> dict[str, str]:
-        return dict(_ALIASES)
+        return dict(self._active_aliases)
 
     def describe(self) -> str:
         """给主 agent 工具的 description 用 —— 列出所有可用 subagent。"""

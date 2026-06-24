@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -9,6 +10,15 @@ from .skills import SkillsLoader
 
 if TYPE_CHECKING:
     from .memory import MemoryStore
+
+
+def _resolve_persona_dir(docs_dir: Path) -> Path | None:
+    """Return the persona directory if AGENT_PERSONA is set and exists."""
+    persona = os.environ.get("AGENT_PERSONA", "").strip()
+    if not persona:
+        return None
+    persona_dir = docs_dir / "personas" / persona
+    return persona_dir if persona_dir.is_dir() else None
 
 
 class ContextBuilder:
@@ -23,6 +33,7 @@ class ContextBuilder:
         self.docs_dir = docs_dir
         self.skills = skills_loader
         self.memory = memory
+        self.persona_dir = _resolve_persona_dir(docs_dir)
         self._env = Environment(
             loader=FileSystemLoader(docs_dir / "agent"),
             autoescape=select_autoescape(enabled_extensions=("html",)),
@@ -38,11 +49,21 @@ class ContextBuilder:
     def build_system_prompt(self) -> str:
         parts = []
 
-        bootstrap = "\n\n".join(
-            (self.docs_dir / name).read_text(encoding="utf-8").strip()
-            for name in self._BOOTSTRAP_FILES
-            if (self.docs_dir / name).exists()
-        )
+        # Load bootstrap files: persona SOUL.md takes priority over default
+        bootstrap_parts = []
+        for name in self._BOOTSTRAP_FILES:
+            # For SOUL.md, check persona directory first
+            if name == "SOUL.md" and self.persona_dir:
+                persona_file = self.persona_dir / name
+                if persona_file.exists():
+                    bootstrap_parts.append(persona_file.read_text(encoding="utf-8").strip())
+                    continue
+            # Default: load from docs_dir
+            default_file = self.docs_dir / name
+            if default_file.exists():
+                bootstrap_parts.append(default_file.read_text(encoding="utf-8").strip())
+
+        bootstrap = "\n\n".join(bootstrap_parts)
         if bootstrap:
             parts.append(bootstrap)
 
