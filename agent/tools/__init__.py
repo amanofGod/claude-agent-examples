@@ -19,6 +19,7 @@ from .todo import TodoStore, UpdateTodosTool
 from .dispatch import DispatchSubagentTool
 from .ftp_assignment import CheckFtpAssignmentTool, ScanFtpSubmissionsTool
 from .ftp_profiles import ManageFtpProfilesTool
+from .ftp_courseware import DownloadFtpCoursewareTool
 
 __all__ = [
     "Tool",
@@ -46,4 +47,5 @@ __all__ = [
     "CheckFtpAssignmentTool",
     "ScanFtpSubmissionsTool",
     "ManageFtpProfilesTool",
+    "DownloadFtpCoursewareTool",
 ]

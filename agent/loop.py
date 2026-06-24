@@ -23,6 +23,7 @@ from .tools import (
     ReadFileTool, WriteFileTool, EditFileTool, GlobTool, GrepTool,
     TodoStore, UpdateTodosTool, DispatchSubagentTool,
     CheckFtpAssignmentTool, ScanFtpSubmissionsTool, ManageFtpProfilesTool,
+    DownloadFtpCoursewareTool,
 )
 from .tools.team import (
     SpawnTeammateTool, ListTeammatesTool, SendMessageTool, ReadInboxTool,
@@ -88,6 +89,7 @@ class AgentLoop:
         registry.register(CheckFtpAssignmentTool())
         registry.register(ScanFtpSubmissionsTool(profile_manager=self.ftp_profiles))
         registry.register(ManageFtpProfilesTool(profile_manager=self.ftp_profiles))
+        registry.register(DownloadFtpCoursewareTool())
 
         self.todos = TodoStore()
         registry.register(UpdateTodosTool(self.todos))
