@@ -2,17 +2,27 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from .memory import MemoryStore
 
+logger = logging.getLogger(__name__)
+
 
 _UTC8 = timezone(timedelta(hours=8))
 
 _PROMPT_FILE = Path(__file__).parent.parent / "templates" / "agent" / "compact_prompt.md"
-_PROMPT_TEMPLATE = _PROMPT_FILE.read_text(encoding="utf-8")
+_PROMPT_TEMPLATE: str | None = None
+
+
+def _get_prompt_template() -> str:
+    global _PROMPT_TEMPLATE
+    if _PROMPT_TEMPLATE is None:
+        _PROMPT_TEMPLATE = _PROMPT_FILE.read_text(encoding="utf-8")
+    return _PROMPT_TEMPLATE
 
 
 def _extract(tag: str, text: str) -> str | None:
@@ -66,41 +76,46 @@ class Compactor:
         old = history[: -self.K]
         recent = history[-self.K :]
 
-        prompt = _PROMPT_TEMPLATE.format(
-            old_conversation=_messages_to_text(old),
-            current_memory=self.memory.read_memory() or "(空)",
-            current_user=self.memory.read_user() or "(空)",
-            today_episode=self.memory.read_today_episode() or "(空)",
-            now_hhmm=datetime.now(_UTC8).strftime("%H:%M"),
-        )
+        try:
+            template = _get_prompt_template()
+            prompt = template.format(
+                old_conversation=_messages_to_text(old),
+                current_memory=self.memory.read_memory() or "(空)",
+                current_user=self.memory.read_user() or "(空)",
+                today_episode=self.memory.read_today_episode() or "(空)",
+                now_hhmm=datetime.now(_UTC8).strftime("%H:%M"),
+            )
 
-        resp = self.client.messages.create(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+            resp = self.client.messages.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
 
-        episode = _extract("episode", text)
-        new_memory = _extract("updated_memory", text)
-        new_user = _extract("updated_user", text)
+            episode = _extract("episode", text)
+            new_memory = _extract("updated_memory", text)
+            new_user = _extract("updated_user", text)
 
-        if episode:
-            self.memory.append_episode(episode)
-        if new_memory:
-            self.memory.write_memory(new_memory)
-        if new_user:
-            self.memory.write_user(new_user)
-        self.memory.append_compact_marker()
+            if episode:
+                self.memory.append_episode(episode)
+            if new_memory:
+                self.memory.write_memory(new_memory)
+            if new_user:
+                self.memory.write_user(new_user)
+            self.memory.append_compact_marker()
 
-        print(f"[Compacted: {len(old)} turns → today episode + MEMORY updated]")
+            logger.info("Compacted: %d turns → today episode + MEMORY updated", len(old))
+        except Exception as exc:
+            logger.warning("compaction failed: %s", exc)
+
         return recent
 
     def compact_startup(self, history: list) -> None:
         """启动时将未归档的历史全量归档，不保留 recent。"""
         if len(history) < 2:
             return
-        prompt = _PROMPT_TEMPLATE.format(
+        prompt = _get_prompt_template().format(
             old_conversation=_messages_to_text(history),
             current_memory=self.memory.read_memory() or "(空)",
             current_user=self.memory.read_user() or "(空)",
@@ -120,4 +135,4 @@ class Compactor:
         if new_user := _extract("updated_user", text):
             self.memory.write_user(new_user)
         self.memory.append_compact_marker()
-        print(f"[Startup compacted: {len(history)} unarchived turns → MEMORY updated]")
+        logger.info("Startup compacted: %d unarchived turns → MEMORY updated", len(history))

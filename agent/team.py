@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from .runner import AgentRunner
 from .tools.base import Tool
 from .tools.registry import ToolRegistry
+
+if TYPE_CHECKING:
+    from .llm_adapter import CompatClient
+
+logger = logging.getLogger(__name__)
 
 
 VALID_MSG_TYPES = {
@@ -129,7 +135,7 @@ class TeammateManager:
         *,
         team_dir: Path,
         bus: MessageBus,
-        client,
+        client: CompatClient,
         model: str,
         workspace: Path,
         parent_registry: ToolRegistry,
@@ -273,7 +279,7 @@ class TeammateManager:
 
             if final.strip():
                 self.bus.send(name, "lead", final.strip())
-            print(f"[队友 {name} 空闲]: 回到 idle，等待下一封 inbox")
+            logger.info("队友 %s 空闲: 回到 idle，等待下一封 inbox", name)
             self._set_status(name, "idle")
             has_work = False
 

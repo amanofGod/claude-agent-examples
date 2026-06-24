@@ -1,10 +1,13 @@
 from __future__ import annotations
+import logging
 import re
 import urllib.request
 from html.parser import HTMLParser
 
 from .base import Tool
 from .schema import StringSchema, IntegerSchema
+
+logger = logging.getLogger(__name__)
 
 
 class _TextExtractor(HTMLParser):
@@ -72,5 +75,5 @@ class WebFetch(Tool):
         }
 
     def execute(self, url: str, extract_mode: str = "text", max_chars: int = 8000) -> str:
-        print(f"[网页获取]: {url}")
+        logger.info("网页获取: %s", url)
         return _fetch(url, extract_mode, max_chars)

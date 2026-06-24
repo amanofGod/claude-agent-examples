@@ -93,7 +93,7 @@ class SubagentRegistry:
         for name, cfg in _BUILTIN_SPECS.items():
             prompt_file = self.templates_dir / f"{name}.md"
             if prompt_file.exists():
-                system_prompt = prompt_file.read_text().strip()
+                system_prompt = prompt_file.read_text(encoding="utf-8").strip()
             else:
                 system_prompt = _DEFAULT_PROMPT
 

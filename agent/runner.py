@@ -1,20 +1,30 @@
 from __future__ import annotations
+import logging
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING
 
 from .tools.registry import ToolRegistry
+
+if TYPE_CHECKING:
+    from .compactor import Compactor
+    from .llm_adapter import CompatClient
+    from .memory import MemoryStore
+    from .telemetry import TokenTracker
+
+logger = logging.getLogger(__name__)
 
 
 class AgentRunner:
     def __init__(
         self,
-        client,
+        client: CompatClient,
         model: str,
         registry: ToolRegistry,
         system_prompt: str,
         max_tokens: int = 20000,
-        memory_store=None,
-        token_tracker=None,
-        compactor=None,
+        memory_store: MemoryStore | None = None,
+        token_tracker: TokenTracker | None = None,
+        compactor: Compactor | None = None,
         max_context: int = 200_000,
         compact_threshold: float = 0.7,
         max_turns: int | None = None,
@@ -38,19 +48,27 @@ class AgentRunner:
             if self.max_turns is not None and turns >= self.max_turns:
                 return f"（达到 max_turns={self.max_turns} 上限, 未办妥；history 中已有部分进展）"
             turns += 1
-            message = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=self.system_prompt,
-                tools=self.registry.get_definitions(),
-                messages=history,
-            )
+            try:
+                message = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    system=self.system_prompt,
+                    tools=self.registry.get_definitions(),
+                    messages=history,
+                )
+            except Exception as exc:
+                return f"（LLM 调用失败: {exc}）"
             if self.token_tracker:
                 self.token_tracker.record(self.model, message.usage)
             history.append({"role": "assistant", "content": message.content})
 
             if message.stop_reason != "tool_use":
-                reply = next(b.text for b in message.content if b.type == "text")
+                reply = next(
+                    (b.text for b in message.content if b.type == "text"),
+                    "",
+                )
+                if not reply:
+                    reply = "(模型未返回文本内容)"
                 if self.memory_store:
                     self.memory_store.append_history("assistant", reply)
                 self._maybe_compact(history)
@@ -86,7 +104,7 @@ class AgentRunner:
 
                 if len(group) > 1:
                     names = ", ".join(b.name for b in group)
-                    print(f"\n[并发执行 {len(group)} 个工具]: {names}\n")
+                    logger.info("并发执行 %d 个工具: %s", len(group), names)
                     with ThreadPoolExecutor(max_workers=len(group)) as pool:
                         contents = list(pool.map(
                             lambda b: self.registry.execute(b.name, b.input),

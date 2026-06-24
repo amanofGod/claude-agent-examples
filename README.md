@@ -1,238 +1,188 @@
-# Claude Agent 示例
+# Claude Agent Examples — 自研 AI Agent 框架
 
-用 Python 从零构建 AI Agent。包含两部分：
+一个基于 LLM 的全功能 Agent 框架，支持工具调用、三层记忆、子代理派遣和团队协作。通过"大内总管"角色扮演展示了 Agent 的完整能力栈。
 
-1. **`agent/`** — 一个完整可用的多轮对话 Agent，带三层记忆系统、自动压缩、可插拔技能、任务规划、子代理派遣与 Agent Team 固定班底。
-2. **[build-agent-example/](build-agent-example/)** — 9 个渐进式教学示例（step01 → step09），从单次对话到 Tool Use + Skills + Todolist + Subagent + Agent Team。每个示例都配有同名讲解文档。
+## 架构
 
-配套讲解 PPT 见 [ppt/](ppt/)。
+```
+┌─────────────────────────────────────────────────────┐
+│                    AgentLoop                         │
+│  REPL 主循环：读输入 → 调 runner → 打印回复           │
+├─────────────────────────────────────────────────────┤
+│                                                     │
+│  ┌───────────┐   ┌──────────┐   ┌──────────────┐   │
+│  │ Context   │   │ Runner   │   │ Compactor    │   │
+│  │ Builder   │   │          │   │              │   │
+│  │           │   │ LLM 调用  │   │ 历史压缩     │   │
+│  │ 系统提示词 │   │ 工具分发  │   │ 记忆更新     │   │
+│  │ 技能注入   │   │ 并发执行  │   │ 每日摘要     │   │
+│  └───────────┘   └────┬─────┘   └──────────────┘   │
+│                       │                             │
+│         ┌─────────────┼─────────────┐               │
+│         ▼             ▼             ▼               │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐          │
+│  │  Tools   │  │  Memory  │  │  Skills  │          │
+│  │          │  │          │  │          │          │
+│  │ shell    │  │ raw 日志  │  │ 按需加载  │          │
+│  │ 文件读写  │  │ 每日摘要  │  │ YAML+MD  │          │
+│  │ 搜索     │  │ 长期记忆  │  │          │          │
+│  │ 任务规划  │  │ 用户偏好  │  │          │          │
+│  │ 子代理   │  │          │  │          │          │
+│  │ 团队协作  │  │          │  │          │          │
+│  └──────────┘  └──────────┘  └──────────┘          │
+│                                                     │
+├─────────────────────────────────────────────────────┤
+│              LLM Adapter (OpenAI 兼容)               │
+│  Anthropic 风格接口 → OpenAI Chat Completions API    │
+└─────────────────────────────────────────────────────┘
+```
 
----
+## 核心特性
 
-## 进阶项目推荐：Emperor Agent
+### 1. 三层记忆系统
 
-如果你已经理解本仓库 step01 → step09 的核心原理，可以继续看一个更完整的产品化形态：
+| 层级 | 存储 | 说明 |
+|------|------|------|
+| 原始层 | `history.jsonl` | 追加写完整对话日志 |
+| 中期层 | `{YYYY-MM-DD}.md` | 按日历日的情景摘要，压缩时自动生成 |
+| 长期层 | `MEMORY.md` | 常驻 system prompt，压缩时由 LLM 更新 |
 
-[TheSyart/emperor-agent](https://github.com/TheSyart/emperor-agent) — 一个本地运行的皇帝风格 AI Agent，带 Vue WebUI、多模型提供商、流式聊天、工具、Skills、记忆系统和 token 用量统计。
+当 token 使用超过 context window 的 70% 时，自动触发压缩：最老的对话交给 LLM 总结，写入每日摘要和长期记忆，只保留最近 10 轮。
 
-它适合作为本仓库的进阶展示：从命令行教学示例进阶到 WebUI 交互体验，从单一 Claude API 调用进阶到多模型提供商接入，从基础工具调用进阶到工具、技能、记忆和 telemetry 的完整组合。
+### 2. 工具系统
 
----
+- **自动参数校验**：JSON Schema 定义 → 自动类型转换（string→int、string→bool）→ 校验
+- **并发执行**：read-only 工具（read_file、grep、glob）自动并行；write 工具串行
+- **错误恢复**：工具异常不崩溃，返回错误提示让 LLM 自行调整策略
+
+| 工具 | 说明 |
+|------|------|
+| `run_command` | 执行 shell 命令（带超时和 exit code 检查） |
+| `read_file` / `write_file` / `edit_file` | 文件读写编辑，edit 支持缩进/引号差异容忍 |
+| `glob` / `grep` | 文件搜索和内容搜索 |
+| `web_fetch` | 抓取网页内容 |
+| `update_todos` | 任务规划 todolist |
+| `load_skill` | 按需加载技能包 |
+
+### 3. 子代理派遣
+
+5 种内置子代理，按职责划分工具白名单和最大轮数：
+
+| 类型 | 职司 | 可用工具 | 最大轮数 |
+|------|------|----------|----------|
+| `xiaohuangmen` | 通传跑腿 | shell, read, glob, grep | 8 |
+| `sili_suitang` | 文书阅读 | skill, read, glob, grep | 12 |
+| `dongchang_tanshi` | 网络查访 | shell, web, skill, read, glob, grep | 15 |
+| `shangbao_dianbu` | 核验盘点 | shell, read, glob, grep | 12 |
+| `neiguan_yingzao` | 营造读写 | 全部工具 | 20 |
+
+子代理有独立上下文，不能递归派遣（反递归机制），只回传最终总结。
+
+### 4. Agent Team 团队协作
+
+持久化队友系统，每个队友有独立线程、inbox 和状态管理：
+
+- `spawn_teammate` — 召入/唤回队友
+- `send_message` / `read_inbox` — 消息通信
+- `broadcast` — 广播消息
+- 文件级 JSONL inbox，进程重启后队友状态自动标记为 offline
+
+### 5. LLM 适配层
+
+`llm_adapter.py` 实现了 Adapter 模式：用 Anthropic 风格的接口封装 OpenAI 兼容 API。上层代码（Runner、Compactor）完全不感知底层 SDK 差异，切换模型只需改环境变量。
 
 ## 快速开始
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate                 # Windows: .venv\Scripts\activate
+# 1. 克隆项目
+git clone https://github.com/TheSyart/claude-agent-examples.git
+cd claude-agent-examples
+
+# 2. 安装依赖
 pip install -r requirements.txt
 
-cp .env.example .env                      # 填入 ANTHROPIC_API_KEY
+# 3. 配置环境变量
+cp .env.example .env
+# 编辑 .env，填入 API Key 和 Base URL
 
-python agent.py                                        # 启动主 Agent
-# —— 或 ——
-python build-agent-example/code/step01_single_call.py  # 从最简单的教学示例开始
+# 4. 运行
+python agent.py
 ```
 
-## 主 Agent（`agent.py` + `agent/` 包）
+`.env` 配置示例：
 
-启动后是一个"大内总管 / 皇上"角色的命令行对话循环。皇上下旨，总管调度工具、分发小太监、把差事办妥后回禀。
-
-### 目录结构
-
-```
-agent.py                    入口（4 行）
-agent/
-├── loop.py                 主循环 + 全部组件装配
-├── runner.py               单轮 messages.create + tool_use 循环 + 安全工具并发
-├── memory.py               三层记忆存储
-├── compactor.py            历史压缩 → 情景记忆 + MEMORY.md
-├── context.py              system prompt 组装（Jinja2）
-├── skills.py               技能加载器
-├── team.py                 Agent Team：文件 inbox + 队友状态 + 持久线程
-├── telemetry.py            token 用量记录与压缩触发判断
-├── subagents/              子代理 spec + registry（从模板加载身份）
-└── tools/                  内置工具
-    ├── shell / web / filesystem / search / skills
-    ├── todo.py             update_todos —— 任务规划 todolist
-    ├── dispatch.py         dispatch_subagent —— 派遣子代理（支持并发）
-    └── team.py             spawn/list/send/read/broadcast —— 固定队友协作
-
-templates/
-├── SOUL.md                 Agent 灵魂档案（人格 / 使命 / 边界，只读）
-├── USER.md                 用户偏好档案（压缩时按信号更新）
-├── agent/
-│   ├── identity.md         工作区路径声明（Jinja2 模板）
-│   ├── skills_section.md   技能清单注入
-│   └── compact_prompt.md   压缩 LLM 的提示词
-└── subagents/              子代理身份模板
-    ├── xiaohuangmen.md     通传小黄门（轻量只读）
-    ├── sili_suitang.md     司礼监随堂小太监（只读文书）
-    ├── dongchang_tanshi.md 东厂探事小太监（只读查访）
-    ├── shangbao_dianbu.md  尚宝监典簿小太监（只读核验）
-    ├── neiguan_yingzao.md  内官监营造小太监（可读写、可执行命令）
-    ├── general.md          旧模板保留；运行时别名指向 neiguan_yingzao
-    └── researcher.md       旧模板保留；运行时别名指向 dongchang_tanshi
-
-memory/                     运行期产物（已 gitignore）
-├── MEMORY.md               长期记忆，每轮注入 system prompt
-├── history.jsonl           原始对话日志
-├── tokens.jsonl            按调用记录 token 用量
-└── YYYY-MM-DD.md           每日情景记忆，压缩时生成
-
-.team/                      运行期团队状态（已 gitignore）
-├── config.json             队友 name / role / status
-└── inbox/*.jsonl           每个成员一个文件收件箱
-
-skills/                     可插拔技能包
-└── {name}/SKILL.md         技能描述（YAML frontmatter + Markdown）
+```env
+MIMO_API_KEY=your_api_key_here
+base=https://your-api-endpoint/v1
+MIMO_model_name=your-model-name
 ```
 
-### 三层记忆系统
+## 项目结构
 
-| 层 | 载体 | 何时写 | 何时读 |
-|----|------|--------|--------|
-| 工作记忆 | `history` 列表（内存） | 每轮追加 | 全量传给 LLM |
-| 情景记忆 | `memory/YYYY-MM-DD.md` | 压缩触发时 | 按需 grep |
-| 长期记忆 | `memory/MEMORY.md` | 压缩 / 启动归档时 | 每轮注入 system prompt |
-
-**自动压缩**：上一次调用的 input_tokens 超过 `200_000 × 0.7 = 140K` 时，把 `history[:-10]` 喂给 LLM 提炼成情景段落 + 更新 MEMORY.md，只保留最近 10 轮。
-
-**启动归档**：上次会话未达压缩阈值就退出 → 通过 `history.jsonl` 中的 `compact_event` 标记，启动时把未归档对话补归档，跨会话不丢上下文。
-
-### 内置工具
-
-| 工具 | 说明 |
-|------|------|
-| `run_command` | 执行 shell 命令 |
-| `web_fetch` | 抓取 URL |
-| `read_file` / `write_file` / `edit_file` | 工作区文件读写 |
-| `glob` / `grep` | 工作区搜索 |
-| `load_skill` | 按需加载 `skills/{name}/SKILL.md` 进上下文 |
-| `update_todos` | 维护当前差事的 todolist（同时只允许一个 in_progress） |
-| `dispatch_subagent` | 派遣预设身份的小太监独立办差，仅回传一段总结 |
-| `spawn_teammate` / `list_teammates` | 召入固定队友，并查看团队状态 |
-| `send_message` / `read_inbox` / `broadcast` | 通过 `.team/inbox/*.jsonl` 给队友发信、读回禀或广播 |
-
-### 任务规划：todolist
-
-`update_todos` 工具维护一份跨用户回合存活的待办列表。每次传入完整数组（全量覆盖），状态在 `pending / in_progress / completed` 间流转，约束同一时间至多一个任务为 `in_progress`。Todo 不进入 `history`，压缩时不会丢失。
-
-### 子代理派遣：dispatch_subagent
-
-子代理拥有**独立的 history**：跑工具、试错、读多个文件都发生在子上下文中，最后只回传一段文字总结，主 history 只多一条 `tool_result`。适合：抓取并阅读多个网页、批量执行命令并整理输出、跨多文件查找。
-
-身份定义在 `templates/subagents/{name}.md`（只写身份/口吻/职责）+ `agent/subagents/registry.py`（写工具白名单和 `max_turns`，安全设置不放模板）。当前内置：
-
-- `xiaohuangmen` — 通传小黄门，轻量只读，适合短命令、快速确认、跑腿探路。
-- `sili_suitang` — 司礼监随堂小太监，只读文书，适合阅读代码、查阅文档、整理提纲。
-- `dongchang_tanshi` — 东厂探事小太监，只读查访，适合抓网页、查资料、探索性搜索。
-- `shangbao_dianbu` — 尚宝监典簿小太监，只读核验，适合盘点文件、校对清单、检查遗漏。
-- `neiguan_yingzao` — 内官监营造小太监，可读写可执行命令，适合修改文件、搭建工程、跑命令验收。
-
-`researcher` / `general` 作为旧别名继续兼容，分别映射到 `dongchang_tanshi` / `neiguan_yingzao`。多件互不依赖的子任务可在同一轮发出多个 `dispatch_subagent`，运行时会并发派遣并按原 tool_use 顺序回填结果。
-
-子代理**不能再派遣其他子代理**（`dispatch_subagent` 不在白名单内，防递归），也**不能写主 agent 的 todolist**。
-
-#### 并发派遣触发条件
-
-并发能力落在 `AgentRunner` 的工具执行层：同一轮模型回复中，连续出现多个 `concurrency_safe` 工具调用时，runner 会用 `ThreadPoolExecutor` 并行执行，再按原始 `tool_use` 顺序回填 `tool_result`。`dispatch_subagent` 标记为并发安全，因为每次派遣都有独立的 history、registry 和 runner。
-
-也就是说，并发不是一个单独命令，而是这个形态：
-
-```text
-assistant tool_use:
-  - dispatch_subagent(agent_type="shangbao_dianbu", task="清点 step01 ...")
-  - dispatch_subagent(agent_type="shangbao_dianbu", task="清点 step02 ...")
-  - dispatch_subagent(agent_type="shangbao_dianbu", task="清点 step03 ...")
+```
+├── agent.py                  # 入口
+├── agent/                    # 核心框架
+│   ├── loop.py               # 主循环，组装所有依赖
+│   ├── runner.py             # LLM 调用 + 工具执行循环
+│   ├── llm_adapter.py        # OpenAI 兼容适配层
+│   ├── memory.py             # 三层记忆存储
+│   ├── compactor.py          # 历史压缩 + 记忆更新
+│   ├── context.py            # 系统提示词构建
+│   ├── skills.py             # 技能包加载
+│   ├── team.py               # 团队协作（消息总线 + 队友管理）
+│   ├── telemetry.py          # Token 用量追踪
+│   ├── tools/                # 工具实现
+│   │   ├── base.py           # 抽象基类 + 参数校验
+│   │   ├── schema.py         # JSON Schema DSL
+│   │   ├── registry.py       # 工具注册/调度
+│   │   ├── shell.py          # shell 命令执行
+│   │   ├── filesystem.py     # 文件读写编辑
+│   │   ├── search.py         # glob/grep 搜索
+│   │   ├── web.py            # 网页抓取
+│   │   ├── todo.py           # 任务规划
+│   │   ├── dispatch.py       # 子代理派遣
+│   │   └── team.py           # 团队工具
+│   └── subagents/            # 子代理系统
+│       ├── spec.py           # 子代理规格定义
+│       └── registry.py       # 子代理注册表
+├── templates/                # Jinja2 模板
+│   ├── SOUL.md               # 角色定义
+│   ├── USER.md               # 用户偏好
+│   └── agent/                # 系统提示词模板
+├── skills/                   # 技能包（YAML + Markdown）
+├── tests/                    # 单元测试（111 个）
+└── requirements.txt
 ```
 
-运行时会看到类似：
+## 技术栈
 
-```text
-[并发执行 3 个工具]: dispatch_subagent, dispatch_subagent, dispatch_subagent
+- **Python 3.10+**（使用 `from __future__ import annotations`）
+- **OpenAI Python SDK** — LLM 调用
+- **Jinja2** — 系统提示词模板渲染
+- **PyYAML** — 技能包 frontmatter 解析
+- **python-dotenv** — 环境变量管理
+- **pytest** — 单元测试
+
+## 测试
+
+```bash
+python -m pytest tests/ -v
 ```
 
-注意：这是**模型调度触发**的能力。如果某个任务可以用一条普通命令高效完成，例如 `wc -l a.py b.py c.py`，模型可能直接调用 `run_command`，不会强制派子代理。要稳定触发并发派遣，可以在指令里明确说“分别派三个小太监 / 并发统计 / 每个文件单独派人”。
+111 个测试，覆盖核心模块：格式转换、参数校验、文件工具、记忆读写、压缩流程、Agent Runner。全部离线运行，不需要真实 API。
 
-### Agent Team 固定班底
+## 设计亮点
 
-Agent Team 面向长期项目和固定角色协作。主 Agent 可用 `spawn_teammate(name, role, prompt)` 召入队友；队友拥有独立线程、独立上下文和自己的 inbox。办完当前任务后，队友不会销毁，而是回到 `idle` 等下一封消息。
+- **Adapter 模式**：LLM SDK 无感切换，上层代码零改动
+- **并发安全**：工具级 `concurrency_safe` 属性，read-only 自动并行
+- **反递归**：子代理工具白名单排除 `dispatch_subagent`，杜绝无限递归
+- **延迟加载**：模板文件首次使用时才读取，import 不会因文件缺失崩溃
+- **原子操作**：消息 inbox 用文件锁保护读写，compaction 失败不丢失历史
 
-运行期状态写在根目录 `.team/`：
+## 工程规范
 
-```text
-.team/
-├── config.json
-└── inbox/
-    ├── lead.jsonl
-    ├── alice.jsonl
-    └── reviewer.jsonl
-```
-
-`MessageBus` 的规则很简单：发送消息就是向目标 `{name}.jsonl` 追加一行 JSON；读取 inbox 就是读出所有消息后清空文件。支持的消息类型包括 `message / broadcast / shutdown_request / shutdown_response / plan_approval_response`。
-
-队友状态：
-
-- `working / idle`：当前进程里的队友线程还活着。
-- `offline`：`.team/config.json` 里有这个队友，但程序重启后旧线程已经消失；需要再次 `spawn_teammate` 唤回。
-- `shutdown`：队友已主动退出。
-
-固定队友的工具白名单包含基础工具和通信工具：`run_command / web_fetch / load_skill / read_file / write_file / glob / grep / send_message / read_inbox`。不包含 `dispatch_subagent` 和 `update_todos`，避免递归调度和污染主计划。
-
-CLI 快捷命令：
-
-- `/team`：查看团队成员状态。
-- `/inbox`：读取并清空 lead 的 inbox。
-
----
-
-## 教学示例 [build-agent-example/](build-agent-example/)
-
-`code/` 放代码，`doc/` 放同名讲解文档。
-
-| 步骤 | 代码 | 文档 | 能力 | 新增概念 |
-|------|------|------|------|----------|
-| 1 | [step01_single_call.py](build-agent-example/code/step01_single_call.py) | [doc](build-agent-example/doc/step01_single_call.md) | 单次对话 | API 调用基础 |
-| 2 | [step02_loop_no_memory.py](build-agent-example/code/step02_loop_no_memory.py) | [doc](build-agent-example/doc/step02_loop_no_memory.md) | 连续对话 | 循环交互 |
-| 3 | [step03_history.py](build-agent-example/code/step03_history.py) | [doc](build-agent-example/doc/step03_history.md) | 多轮记忆 | `messages[]` 历史 |
-| 4 | [step04_system_prompt.py](build-agent-example/code/step04_system_prompt.py) | [doc](build-agent-example/doc/step04_system_prompt.md) | 角色设定 | system prompt |
-| 5 | [step05_tool_use.py](build-agent-example/code/step05_tool_use.py) | [doc](build-agent-example/doc/step05_tool_use.md) | Tool Use | 工具调用循环 |
-| 6 | [step06_skills.py](build-agent-example/code/step06_skills.py) | [doc](build-agent-example/doc/step06_skills.md) | 多工具 + Skills | 动态加载技能包 |
-| 7 | [step07_plan_todolist.py](build-agent-example/code/step07_plan_todolist.py) | [doc](build-agent-example/doc/step07_plan_todolist.md) | 任务规划 | `update_todos` todolist |
-| 8 | [step08_subagent.py](build-agent-example/code/step08_subagent.py) | [doc](build-agent-example/doc/step08_subagent.md) | 子代理派遣 | `dispatch_subagent` 独立上下文 + 多身份 + 并发派遣 |
-| 9 | [step09_agent_team.py](build-agent-example/code/step09_agent_team.py) | [doc](build-agent-example/doc/step09_agent_team.md) | Agent Team | 持久队友 + 文件 inbox + team 状态 |
-
----
-
-## Skills 系统
-
-`skills/{name}/SKILL.md` 用 YAML frontmatter 描述触发条件，Markdown 写知识内容。Agent 在需要时通过 `load_skill` 工具按需加载，避免占用上下文窗口。
-
-当前内置技能：
-
-- `clawhub` — 技能库搜寻与安装
-- `ddg-web-search` — DuckDuckGo 搜索
-- `github` — GitHub CLI 交互
-- `skill-creator` — 创建 / 更新技能
-- `summarize` — URL / 播客 / 文件总结
-- `weather` — 天气查询
-
----
-
-## 环境变量
-
-| 变量 | 说明 |
-|------|------|
-| `ANTHROPIC_API_KEY` | Anthropic API Key |
-| `ANTHROPIC_BASE_URL` | API 代理地址（可选） |
-
----
-
-## 配套 PPT
-
-- [第一期：什么是 agent](ppt/第一期:什么是agent.html)
-- [第二期：手搓 agent](ppt/第二期:手搓agent.html)
-- [第三期：记忆系统](ppt/第三期:记忆系统.html)
-- [第四期：Agent 任务规划](ppt/第四期:agent任务规划.html)
-- [第五期：Agent 子代理的实现](ppt/第五期:agent子代理的实现.html)
-- [第六期：Agent Team 团队协作](ppt/第六期-agent团队协作.html)
+- **结构化日志**：全局使用 `logging` 模块替代 `print()`，支持级别控制和输出重定向
+- **类型标注**：核心依赖（`CompatClient`、`MemoryStore`、`Compactor`、`TokenTracker`）全部标注，用 `TYPE_CHECKING` 避免循环导入
+- **运行时容错**：LLM 调用、工具执行、compaction 全链路 try/except，单点失败不崩溃 REPL
+- **依赖精简**：仅 5 个直接依赖（`openai`、`jinja2`、`pyyaml`、`python-dotenv`、`httpx`），无冗余包
+- **初始化拆分**：`AgentLoop.__init__` 拆分为 `_setup_tools()`、`_setup_team()`、`_setup_subagents()`、`_run_startup_compaction()` 四个职责单一的方法

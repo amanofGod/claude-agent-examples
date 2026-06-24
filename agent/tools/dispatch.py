@@ -1,9 +1,19 @@
 from __future__ import annotations
+import logging
 from threading import Lock
+from typing import TYPE_CHECKING, Callable
 
 from .base import Tool
 from .registry import ToolRegistry
 from .schema import StringSchema, tool_parameters_schema
+
+if TYPE_CHECKING:
+    from ..llm_adapter import CompatClient
+    from ..runner import AgentRunner
+    from ..subagents.registry import SubagentRegistry
+    from ..subagents.spec import SubagentSpec
+
+logger = logging.getLogger(__name__)
 
 
 class DispatchSubagentTool(Tool):
@@ -19,10 +29,15 @@ class DispatchSubagentTool(Tool):
         # 发出多个 dispatch_subagent, runner 可以并行等待它们完成, 再按原顺序回填结果。
         return True
 
-    def __init__(self, *, client, model: str,
-                 parent_registry: ToolRegistry,
-                 subagent_registry,
-                 runner_factory):
+    def __init__(
+        self,
+        *,
+        client: CompatClient,
+        model: str,
+        parent_registry: ToolRegistry,
+        subagent_registry: SubagentRegistry,
+        runner_factory: Callable[..., AgentRunner],
+    ):
         self._client = client
         self._model = model
         self._parent_registry = parent_registry
@@ -81,17 +96,14 @@ class DispatchSubagentTool(Tool):
             counter = self._counter
 
         label = (purpose or task)[:60]
-        print(f"\n[派遣小太监 #{counter} · {spec.name}]: {label}")
-        print("  ┌── subagent context start ──")
+        logger.info("派遣小太监 #%d · %s: %s", counter, spec.name, label)
 
         history: list = [{"role": "user", "content": task}]
         try:
             final = runner.step(history)
         except Exception as exc:
-            print(f"  └── subagent context end (异常: {exc}) ──")
+            logger.warning("subagent %s raised: %s", agent_type, exc)
             return f"Error: subagent '{agent_type}' raised: {exc}"
 
-        print(f"  └── subagent context end (内部 history {len(history)} 条, 回传 {len(final)} 字) ──")
-        print(f"[小太监回禀]: {final}")
-        print(f"[主上下文压缩]: 子代理仅向主 history 追加 {len(final)} 字\n")
+        logger.info("小太监回禀: %d 字, history %d 条", len(final), len(history))
         return final

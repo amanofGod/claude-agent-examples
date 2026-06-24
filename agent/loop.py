@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
-import sys
 from pathlib import Path
 
-import anthropic
 from dotenv import load_dotenv
+
+from .llm_adapter import CompatClient, create_client
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -26,33 +27,55 @@ from .tools.team import (
     BroadcastTool,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class AgentLoop:
     def __init__(self, root: Path | None = None,
-                 model: str = "qwen3.6-35b-a3b-ud-mlx"):
+                 model: str | None = None):
         load_dotenv()
         self.root = root or Path(__file__).parent.parent
 
-        client = anthropic.Anthropic(
-            api_key=os.environ["ANTHROPIC_API_KEY"],
-            base_url=os.environ.get("ANTHROPIC_BASE_URL"),
-        )
+        self.client = create_client()
+        self.model = model or os.environ.get("MIMO_model_name", "mimo-v2.5-pro")
 
         self.memory = MemoryStore(
             memory_dir=self.root / "memory",
             user_file=self.root / "templates" / "USER.md",
         )
-        token_tracker = TokenTracker(self.root / "memory" / "tokens.jsonl")
-        compactor = Compactor(client, model, self.memory)
+        self.token_tracker = TokenTracker(self.root / "memory" / "tokens.jsonl")
+        self.compactor = Compactor(self.client, self.model, self.memory)
 
-        skills = SkillsLoader(self.root / "skills")
-        ctx = ContextBuilder(self.root / "templates", skills, memory=self.memory)
+        self.skills = SkillsLoader(self.root / "skills")
+        self.ctx = ContextBuilder(self.root / "templates", self.skills, memory=self.memory)
 
+        self.registry = self._setup_tools()
+        self._setup_team()
+        self._setup_subagents()
+
+        self._run_startup_compaction()
+
+        system_prompt = self.ctx.build_system_prompt()
+        logger.debug("System Prompt:\n%s", system_prompt)
+
+        self.runner = AgentRunner(
+            client=self.client,
+            model=self.model,
+            registry=self.registry,
+            system_prompt=system_prompt,
+            memory_store=self.memory,
+            token_tracker=self.token_tracker,
+            compactor=self.compactor,
+        )
+        self.history: list = []
+
+    def _setup_tools(self) -> ToolRegistry:
+        """Register built-in tools and return the registry."""
         workspace = self.root
         registry = ToolRegistry()
         registry.register(RunCommand())
         registry.register(WebFetch())
-        registry.register(LoadSkill(skills))
+        registry.register(LoadSkill(self.skills))
         registry.register(ReadFileTool(workspace))
         registry.register(WriteFileTool(workspace))
         registry.register(EditFileTool(workspace))
@@ -61,7 +84,10 @@ class AgentLoop:
 
         self.todos = TodoStore()
         registry.register(UpdateTodosTool(self.todos))
+        return registry
 
+    def _setup_team(self) -> None:
+        """Set up message bus, team manager, and register team tools."""
         self.team_bus = MessageBus(self.root / ".team" / "inbox")
 
         def _make_teammate_tools(sender: str):
@@ -73,29 +99,29 @@ class AgentLoop:
         self.team = TeammateManager(
             team_dir=self.root / ".team",
             bus=self.team_bus,
-            client=client,
-            model=model,
-            workspace=workspace,
-            parent_registry=registry,
+            client=self.client,
+            model=self.model,
+            workspace=self.root,
+            parent_registry=self.registry,
             teammate_tool_factory=_make_teammate_tools,
         )
-        registry.register(SpawnTeammateTool(self.team))
-        registry.register(ListTeammatesTool(self.team))
-        registry.register(SendMessageTool(self.team_bus, sender="lead"))
-        registry.register(ReadInboxTool(self.team_bus, reader="lead"))
-        registry.register(BroadcastTool(self.team_bus, self.team, sender="lead"))
+        self.registry.register(SpawnTeammateTool(self.team))
+        self.registry.register(ListTeammatesTool(self.team))
+        self.registry.register(SendMessageTool(self.team_bus, sender="lead"))
+        self.registry.register(ReadInboxTool(self.team_bus, reader="lead"))
+        self.registry.register(BroadcastTool(self.team_bus, self.team, sender="lead"))
 
-        # 子代理: 必须最后注册 dispatch 工具, 让它能拿到完整的 parent_registry
-        # 传 skills 让子代理 system prompt 也能看到 skills 摘要
+    def _setup_subagents(self) -> None:
+        """Set up subagent registry and register dispatch tool (must be last)."""
         subagent_registry = SubagentRegistry(
             self.root / "templates" / "subagents",
-            skills_loader=skills,
+            skills_loader=self.skills,
         )
 
         def _make_subagent_runner(*, spec, sub_registry):
             return AgentRunner(
-                client=client,
-                model=model,
+                client=self.client,
+                model=self.model,
                 registry=sub_registry,
                 system_prompt=spec.system_prompt,
                 max_tokens=2000,
@@ -105,39 +131,31 @@ class AgentLoop:
                 max_turns=spec.max_turns,
             )
 
-        registry.register(DispatchSubagentTool(
-            client=client,
-            model=model,
-            parent_registry=registry,
+        self.registry.register(DispatchSubagentTool(
+            client=self.client,
+            model=self.model,
+            parent_registry=self.registry,
             subagent_registry=subagent_registry,
             runner_factory=_make_subagent_runner,
         ))
 
+    def _run_startup_compaction(self) -> None:
+        """Compact unarchived history on startup if needed."""
         unarchived = self.memory.load_unarchived_history()
         if len(unarchived) >= 2:
-            print(f"[Startup: found {len(unarchived)} unarchived turns, compacting...]")
+            logger.info("Startup: found %d unarchived turns, compacting...", len(unarchived))
             try:
-                compactor.compact_startup(unarchived)
+                self.compactor.compact_startup(unarchived)
             except Exception as exc:
-                print(f"[warning] startup compaction failed: {exc}", file=sys.stderr)
-
-        system_prompt = ctx.build_system_prompt()
-        print(f"[System Prompt]\n{system_prompt}\n{'='*60}\n")
-
-        self.runner = AgentRunner(
-            client=client,
-            model=model,
-            registry=registry,
-            system_prompt=system_prompt,
-            memory_store=self.memory,
-            token_tracker=token_tracker,
-            compactor=compactor,
-        )
-        self.history: list = []
+                logger.warning("startup compaction failed: %s", exc)
 
     def run(self) -> None:
         while True:
-            user_input = input("You🫅 : ")
+            try:
+                user_input = input("You\U0001faf5 : ")
+            except (EOFError, KeyboardInterrupt):
+                print("\n再见！")
+                break
             command = user_input.strip()
             if command == "/team":
                 print(self.team.list_all())
@@ -149,5 +167,8 @@ class AgentLoop:
                 continue
             self.history.append({"role": "user", "content": user_input})
             self.memory.append_history("user", user_input)
-            reply = self.runner.step(self.history)
-            print(f"大内总管🧟\u200d♂️: {reply}\n")
+            try:
+                reply = self.runner.step(self.history)
+            except Exception as exc:
+                reply = f"（处理出错: {exc}）"
+            print(f"大内总管\U0001f9df‍♂️: {reply}\n")

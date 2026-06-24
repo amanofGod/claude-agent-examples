@@ -1,3 +1,14 @@
+import logging
+import sys
+
+# Default logging setup — callers can override via logging.basicConfig()
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(message)s",
+    datefmt="%H:%M:%S",
+    stream=sys.stderr,
+)
+
 from .compactor import Compactor
 from .context import ContextBuilder
 from .loop import AgentLoop
