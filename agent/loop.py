@@ -159,7 +159,7 @@ class AgentLoop:
     def run(self) -> None:
         while True:
             try:
-                user_input = input("You\U0001faf5 : ")
+                user_input = input("You > ")
             except (EOFError, KeyboardInterrupt):
                 print("\n再见！")
                 break

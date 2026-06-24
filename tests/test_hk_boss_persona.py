@@ -61,6 +61,10 @@ class TestDefaultPersona:
 # ── HK Boss persona ──────────────────────────────────────────────
 
 
+_IMPERIAL_TERMS = ["皇上", "小太监", "大内总管", "李公公", "圣上", "奉天承运皇帝诏曰"]
+_HK_BOSS_TERMS = ["大佬", "小弟", "班底"]
+
+
 class TestHKBossPersona:
     def test_resolve_persona_dir_returns_hk_boss(self, templates_dir):
         with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
@@ -83,7 +87,6 @@ class TestHKBossPersona:
             assert "chashudong" in specs
             assert "shoumenhui" in specs
             assert "aqiang" in specs
-            # Default ones should NOT be present
             assert "xiaohuangmen" not in specs
 
     def test_hk_boss_aliases(self, templates_dir):
@@ -94,16 +97,25 @@ class TestHKBossPersona:
             assert aliases.get("刀仔") == "daozai"
             assert aliases.get("查数东") == "chashudong"
 
-    def test_hk_boss_prompt_has_dalao(self, templates_dir, skills_loader):
+    def test_hk_boss_prompt_no_imperial_terms(self, templates_dir, skills_loader):
+        """HK Boss prompt must NOT contain any imperial court terminology."""
         with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
             ctx = ContextBuilder(templates_dir, skills_loader)
             prompt = ctx.build_system_prompt()
-            assert "大佬" in prompt
+            for term in _IMPERIAL_TERMS:
+                assert term not in prompt, f"HK Boss prompt should not contain '{term}'"
+
+    def test_hk_boss_prompt_has_hk_terms(self, templates_dir, skills_loader):
+        """HK Boss prompt MUST contain HK boss terminology."""
+        with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
+            ctx = ContextBuilder(templates_dir, skills_loader)
+            prompt = ctx.build_system_prompt()
+            for term in _HK_BOSS_TERMS:
+                assert term in prompt, f"HK Boss prompt should contain '{term}'"
 
     def test_hk_boss_subagents(self, templates_dir, skills_loader):
         with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
             reg = SubagentRegistry(templates_dir / "subagents", skills_loader)
-            # All 8 subagents should be present
             assert reg.get("shifu") is not None
             assert reg.get("daozai") is not None
             assert reg.get("guizai") is not None
@@ -112,13 +124,11 @@ class TestHKBossPersona:
             assert reg.get("chashudong") is not None
             assert reg.get("shoumenhui") is not None
             assert reg.get("aqiang") is not None
-            # Default ones should NOT be present
             assert reg.get("xiaohuangmen") is None
 
     def test_hk_boss_alias_resolution(self, templates_dir, skills_loader):
         with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
             reg = SubagentRegistry(templates_dir / "subagents", skills_loader)
-            # Chinese aliases should work
             assert reg.get("师爷") is not None
             assert reg.get("师爷").name == "shifu"
             assert reg.get("阿明") is not None
@@ -153,6 +163,14 @@ class TestHKBossPersona:
             assert "write_file" not in aqiang.tool_names
             assert "edit_file" not in aqiang.tool_names
             assert "web_fetch" not in aqiang.tool_names
+
+    def test_hk_boss_subagent_registry_no_imperial(self, templates_dir, skills_loader):
+        """HK Boss registry should NOT load any imperial subagents."""
+        with patch.dict(os.environ, {"AGENT_PERSONA": "hk_boss"}):
+            reg = SubagentRegistry(templates_dir / "subagents", skills_loader)
+            for name in ["xiaohuangmen", "sili_suitang", "dongchang_tanshi",
+                         "shangbao_dianbu", "neiguan_yingzao"]:
+                assert reg.get(name) is None, f"Imperial subagent '{name}' should not exist in HK Boss mode"
 
 
 # ── Existing tests not affected ───────────────────────────────────

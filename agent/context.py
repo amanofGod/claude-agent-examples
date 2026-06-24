@@ -40,6 +40,15 @@ class ContextBuilder:
         )
 
     def render_template(self, name: str, **kwargs) -> str:
+        # If persona has this template, use it; otherwise fall back to default
+        if self.persona_dir:
+            persona_file = self.persona_dir / name
+            if persona_file.exists():
+                try:
+                    content = persona_file.read_text(encoding="utf-8")
+                    return self._env.from_string(content).render(**kwargs)
+                except Exception:
+                    return ""
         try:
             template = self._env.get_template(name)
             return template.render(**kwargs)
@@ -49,16 +58,16 @@ class ContextBuilder:
     def build_system_prompt(self) -> str:
         parts = []
 
-        # Load bootstrap files: persona SOUL.md takes priority over default
+        # Load bootstrap files: persona overrides take priority over defaults
         bootstrap_parts = []
         for name in self._BOOTSTRAP_FILES:
-            # For SOUL.md, check persona directory first
-            if name == "SOUL.md" and self.persona_dir:
+            # Check persona directory first
+            if self.persona_dir:
                 persona_file = self.persona_dir / name
                 if persona_file.exists():
                     bootstrap_parts.append(persona_file.read_text(encoding="utf-8").strip())
                     continue
-            # Default: load from docs_dir
+            # Fall back to default
             default_file = self.docs_dir / name
             if default_file.exists():
                 bootstrap_parts.append(default_file.read_text(encoding="utf-8").strip())
