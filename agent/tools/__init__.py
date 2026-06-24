@@ -20,6 +20,10 @@ from .dispatch import DispatchSubagentTool
 from .ftp_assignment import CheckFtpAssignmentTool, ScanFtpSubmissionsTool
 from .ftp_profiles import ManageFtpProfilesTool
 from .ftp_courseware import DownloadFtpCoursewareTool
+from .resume_tools import (
+    ScanMaterialsTool, ReadDocumentTool, ReadImageTextTool,
+    ExtractResumeFactsTool, BuildProfileDbTool, GenerateResumeTool,
+)
 
 __all__ = [
     "Tool",
@@ -48,4 +52,10 @@ __all__ = [
     "ScanFtpSubmissionsTool",
     "ManageFtpProfilesTool",
     "DownloadFtpCoursewareTool",
+    "ScanMaterialsTool",
+    "ReadDocumentTool",
+    "ReadImageTextTool",
+    "ExtractResumeFactsTool",
+    "BuildProfileDbTool",
+    "GenerateResumeTool",
 ]

@@ -10,3 +10,8 @@ memory/
 .team/
 build-agent-example/code/.team/
 data/downloads/
+data/profile/
+data/parsed_documents/
+data/ocr_cache/
+data/resumes/
+data/user_materials/

@@ -53,6 +53,27 @@ _BUILTIN_SPECS: dict[str, dict] = {
         "tool_names": ("run_command", "read_file", "glob", "grep"),
         "max_turns": 8,
     },
+    "yuedanghui": {
+        "description": "阅档辉。看材料专家，读取 PDF、Word、图片 OCR、TXT、Markdown。只看不写。",
+        "tool_names": (
+            "scan_materials", "read_document", "read_image_text",
+            "read_file", "glob", "grep",
+        ),
+        "max_turns": 20,
+    },
+    "danganming": {
+        "description": "档案明。整理分类专家，从材料中抽取获奖、项目、证书、技能等结构化事实。",
+        "tool_names": (
+            "extract_resume_facts", "build_profile_db",
+            "read_file", "write_file", "edit_file",
+        ),
+        "max_turns": 15,
+    },
+    "resumejie": {
+        "description": "履历杰。简历生成专家，根据 profile_facts.json 生成实习/项目/简约/自我介绍简历。",
+        "tool_names": ("generate_resume", "read_file", "write_file"),
+        "max_turns": 10,
+    },
 }
 
 _ALIASES = {
@@ -66,6 +87,9 @@ _ALIASES = {
     "守门辉": "shoumenhui",
     "阿强": "aqiang",
     "阿明": "aqiang",
+    "阅档辉": "yuedanghui",
+    "档案明": "danganming",
+    "履历杰": "resumejie",
 }
 
 _DEFAULT_PROMPT = (

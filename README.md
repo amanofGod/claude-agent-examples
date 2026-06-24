@@ -184,7 +184,7 @@ python -m pytest tests/ -v
 - **结构化日志**：全局使用 `logging` 模块替代 `print()`，支持级别控制和输出重定向
 - **类型标注**：核心依赖（`CompatClient`、`MemoryStore`、`Compactor`、`TokenTracker`）全部标注，用 `TYPE_CHECKING` 避免循环导入
 - **运行时容错**：LLM 调用、工具执行、compaction 全链路 try/except，单点失败不崩溃 REPL
-- **依赖精简**：仅 5 个直接依赖（`openai`、`jinja2`、`pyyaml`、`python-dotenv`、`httpx`），无冗余包
+- **依赖精简**：核心 5 个依赖（`openai`、`jinja2`、`pyyaml`、`python-dotenv`、`httpx`），可选 `PyMuPDF`（PDF）、`python-docx`（Word）、`rapidocr-onnxruntime`（OCR）
 - **初始化拆分**：`AgentLoop.__init__` 拆分为 `_setup_tools()`、`_setup_team()`、`_setup_subagents()`、`_run_startup_compaction()` 四个职责单一的方法
 
 ## 子代理班底
@@ -201,3 +201,17 @@ python -m pytest tests/ -v
 | 查数东 | FTP 作业检查 | 只读+执行 |
 | 守门辉 | 安全检查、密钥泄露排查 | 只读+执行 |
 | 阿强/阿明 | 轻量跑腿 | 只读+执行 |
+| 阅档辉 | 材料读取（PDF/Word/图片 OCR） | 只读 |
+| 档案明 | 简历事实抽取与整理 | 读写 |
+| 履历杰 | 简历生成（4 种风格） | 读写 |
+
+## Material-to-Resume Multi-Agent Workflow
+
+用户提供本地材料路径后，系统通过多 Agent 协作读取 PDF、Word、图片，抽取简历事实，核验证据，并生成简历草稿。
+
+流程：传令荣（调度）→ 阅档辉（读材料）→ 档案明（抽事实）→ 账房（核验证据）→ 履历杰（写简历）
+
+- 支持 PDF / Word / TXT / Markdown / 图片 OCR
+- 每条简历事实带 `source_file` 和 `evidence`，不凭空编造
+- 默认本地轻量 OCR（RapidOCR），不需要外部 API key
+- 生成 `profile_facts.json` 结构化档案 + 多风格简历

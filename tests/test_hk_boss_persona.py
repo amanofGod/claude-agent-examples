@@ -76,7 +76,7 @@ class TestBossPersona:
 
     def test_subagent_count(self, templates_dir, skills_loader):
         reg = SubagentRegistry(templates_dir / "subagents", skills_loader)
-        assert len(reg.names()) == 8
+        assert len(reg.names()) == 11
 
     def test_subagent_prompt_has_boss_terms(self, templates_dir, skills_loader):
         reg = SubagentRegistry(templates_dir / "subagents", skills_loader)
