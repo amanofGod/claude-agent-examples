@@ -1,4 +1,4 @@
-"""FTP assignment checker — verify student submissions on an FTP server."""
+"""FTP assignment tools — check and scan student submissions on an FTP server."""
 from __future__ import annotations
 
 import logging
@@ -7,9 +7,12 @@ from ftplib import FTP, error_perm, all_errors
 from typing import Any
 
 from .base import Tool, tool_parameters
-from .schema import StringSchema, BooleanSchema, tool_parameters_schema
+from .schema import StringSchema, BooleanSchema, IntegerSchema, tool_parameters_schema
 
 logger = logging.getLogger(__name__)
+
+
+# ── Shared FTP helpers ────────────────────────────────────────────
 
 
 def _get_ftp_config() -> dict[str, Any]:
@@ -20,6 +23,7 @@ def _get_ftp_config() -> dict[str, Any]:
     password = os.environ.get("FTP_PASSWORD", "")
     base_dir = os.environ.get("FTP_BASE_DIR", "/")
     timeout = int(os.environ.get("FTP_TIMEOUT", "30"))
+    encoding = os.environ.get("FTP_ENCODING", "utf-8")
     return {
         "host": host,
         "port": port,
@@ -27,19 +31,34 @@ def _get_ftp_config() -> dict[str, Any]:
         "password": password,
         "base_dir": base_dir,
         "timeout": timeout,
+        "encoding": encoding,
     }
 
 
-def _list_files(ftp: FTP, path: str) -> list[tuple[str, dict]]:
-    """List files in a directory, preferring mlsd with nlst fallback.
+def _connect_ftp(cfg: dict[str, Any]) -> FTP | str:
+    """Connect and login to FTP. Returns FTP instance or error string."""
+    ftp = FTP(encoding=cfg.get("encoding", "utf-8"))
+    try:
+        ftp.connect(cfg["host"], cfg["port"], timeout=cfg["timeout"])
+    except all_errors as e:
+        return f"Error: FTP 连接失败 ({cfg['host']}:{cfg['port']}): {e}"
+    try:
+        ftp.login(cfg["user"], cfg["password"])
+    except error_perm as e:
+        ftp.close()
+        return f"Error: FTP 登录失败: {e}"
+    return ftp
 
-    Returns list of (filename, facts_dict). When falling back to nlst,
-    facts_dict is empty (no metadata available).
+
+def _list_entries(ftp: FTP, path: str) -> list[tuple[str, dict]]:
+    """List entries in a directory, preferring mlsd with nlst fallback.
+
+    Returns list of (name, facts_dict). When falling back to nlst,
+    facts_dict is empty.
     """
     try:
         return list(ftp.mlsd(path, facts=["type", "modify", "size"]))
     except all_errors:
-        # mlsd not supported or failed, fallback to nlst
         logger.debug("mlsd failed for %s, falling back to nlst", path)
         names = ftp.nlst(path)
         result = []
@@ -47,6 +66,33 @@ def _list_files(ftp: FTP, path: str) -> list[tuple[str, dict]]:
             name = full_path.rsplit("/", 1)[-1] if "/" in full_path else full_path
             result.append((name, {}))
         return result
+
+
+def _get_file_size(ftp: FTP, path: str, facts: dict) -> int | None:
+    """Get file size from facts or via SIZE command. Returns None on failure."""
+    # Try mlsd facts first
+    size_str = facts.get("size")
+    if size_str:
+        try:
+            return int(size_str)
+        except (ValueError, TypeError):
+            pass
+    # Fallback: FTP SIZE command
+    try:
+        return ftp.size(path)
+    except all_errors:
+        return None
+
+
+def _format_size(size: int | None) -> str:
+    if size is None:
+        return "大小未知"
+    if size == 0:
+        return "0 字节（空文件）"
+    return f"{size} 字节"
+
+
+# ── Tool 1: check_ftp_assignment ──────────────────────────────────
 
 
 def _match_files(
@@ -105,17 +151,10 @@ class CheckFtpAssignmentTool(Tool):
         search_dir = remote_dir or cfg["base_dir"]
         do_recursive = bool(recursive)
 
-        ftp = FTP()
-        try:
-            ftp.connect(cfg["host"], cfg["port"], timeout=cfg["timeout"])
-        except all_errors as e:
-            return f"Error: FTP 连接失败 ({cfg['host']}:{cfg['port']}): {e}"
-
-        try:
-            ftp.login(cfg["user"], cfg["password"])
-        except error_perm as e:
-            ftp.close()
-            return f"Error: FTP 登录失败: {e}"
+        ftp_or_err = _connect_ftp(cfg)
+        if isinstance(ftp_or_err, str):
+            return ftp_or_err
+        ftp = ftp_or_err
 
         try:
             ftp.cwd(search_dir)
@@ -124,7 +163,7 @@ class CheckFtpAssignmentTool(Tool):
             return f"Error: FTP 目录不存在或无法进入: {search_dir}"
 
         try:
-            entries = _list_files(ftp, ".")
+            entries = _list_entries(ftp, ".")
         except all_errors as e:
             ftp.close()
             return f"Error: FTP 列出目录失败: {e}"
@@ -137,7 +176,7 @@ class CheckFtpAssignmentTool(Tool):
                 if d in (".", ".."):
                     continue
                 try:
-                    sub_entries = _list_files(ftp, d)
+                    sub_entries = _list_entries(ftp, d)
                     for name, facts in sub_entries:
                         full_name = f"{d}/{name}"
                         name_lower = name.lower()
@@ -168,4 +207,219 @@ class CheckFtpAssignmentTool(Tool):
         ]
         for m in matches:
             lines.append(f"  - {m['filename']}  (修改时间: {m['modify']}, 大小: {m['size']})")
+        return "\n".join(lines)
+
+
+# ── Tool 2: scan_ftp_submissions ──────────────────────────────────
+
+
+def _scan_directory(
+    ftp: FTP,
+    dir_name: str,
+    dir_path: str,
+    keyword: str,
+    min_size: int,
+) -> dict:
+    """Scan a single assignment directory for matching submissions.
+
+    Returns a dict with status info for this directory.
+    """
+    result: dict[str, Any] = {
+        "directory": dir_name,
+        "status": "not_found",
+        "files": [],
+    }
+    try:
+        entries = _list_entries(ftp, ".")
+    except all_errors as e:
+        result["status"] = "error"
+        result["error"] = f"无法读取目录: {e}"
+        return result
+
+    keyword_lower = keyword.lower()
+    for name, facts in entries:
+        if facts.get("type") == "dir":
+            continue  # skip subdirectories within an assignment folder
+        if keyword_lower not in name.lower():
+            continue
+
+        size = _get_file_size(ftp, name, facts)
+        file_info: dict[str, Any] = {
+            "filename": name,
+            "size": size,
+            "size_display": _format_size(size),
+            "modify": facts.get("modify", "N/A"),
+        }
+        result["files"].append(file_info)
+
+    if not result["files"]:
+        result["status"] = "not_found"
+    elif all(
+        (f["size"] is not None and f["size"] < min_size)
+        for f in result["files"]
+    ):
+        result["status"] = "empty_file"
+    else:
+        result["status"] = "submitted"
+
+    return result
+
+
+@tool_parameters(tool_parameters_schema(
+    submitter_keyword=StringSchema(
+        "提交者关键词，如姓名（小郭）、全名（郭润炜）或学号（2340231121），用于匹配文件名"
+    ),
+    base_dir=StringSchema(
+        "FTP 上的班级根目录（默认使用 FTP_BASE_DIR 环境变量）",
+        nullable=True,
+    ),
+    max_depth=IntegerSchema(
+        "最大递归深度（默认 3）", minimum=1, maximum=10, nullable=True,
+    ),
+    min_size_bytes=IntegerSchema(
+        "文件最小字节数，低于此值视为空文件（默认 1）", minimum=0, nullable=True,
+    ),
+))
+class ScanFtpSubmissionsTool(Tool):
+    name = "scan_ftp_submissions"
+    description = (
+        "扫描 FTP 班级目录下所有作业文件夹，检查某个学生的提交情况。"
+        "自动遍历每个子目录，按关键词匹配文件名，返回每个作业的提交状态和文件大小。"
+        "适用于：检查某学生是否交完所有作业、发现空文件或未提交的作业。"
+    )
+    read_only = True
+
+    def execute(
+        self,
+        submitter_keyword: str,
+        base_dir: str | None = None,
+        max_depth: int | None = None,
+        min_size_bytes: int | None = None,
+        **kwargs: Any,
+    ) -> str:
+        if not submitter_keyword.strip():
+            return "Error: submitter_keyword 不能为空"
+
+        cfg = _get_ftp_config()
+        if not cfg["host"]:
+            return "Error: FTP_HOST 环境变量未设置"
+        if not cfg["user"]:
+            return "Error: FTP_USER 环境变量未设置"
+
+        search_base = base_dir or cfg["base_dir"]
+        depth = max_depth if max_depth is not None else 3
+        min_size = min_size_bytes if min_size_bytes is not None else 1
+
+        ftp_or_err = _connect_ftp(cfg)
+        if isinstance(ftp_or_err, str):
+            return ftp_or_err
+        ftp = ftp_or_err
+
+        # Enter base directory
+        try:
+            ftp.cwd(search_base)
+        except error_perm:
+            ftp.close()
+            return f"Error: FTP 目录不存在或无法进入: {search_base}"
+
+        # List assignment subdirectories
+        try:
+            top_entries = _list_entries(ftp, ".")
+        except all_errors as e:
+            ftp.close()
+            return f"Error: FTP 列出目录失败: {e}"
+
+        subdirs = [
+            name for name, facts in top_entries
+            if facts.get("type") == "dir" and name not in (".", "..")
+        ]
+
+        if not subdirs:
+            ftp.close()
+            return f"目录 {search_base} 下没有子文件夹，无法扫描作业。"
+
+        # Scan each assignment directory
+        results: list[dict] = []
+        for d in sorted(subdirs):
+            if depth <= 1:
+                # At max depth, scan files in current dir only
+                try:
+                    ftp.cwd(search_base)
+                    ftp.cwd(d)
+                except error_perm:
+                    results.append({
+                        "directory": d,
+                        "status": "error",
+                        "error": "无法进入子目录",
+                        "files": [],
+                    })
+                    continue
+                results.append(_scan_directory(ftp, d, f"{search_base}/{d}", submitter_keyword, min_size))
+            else:
+                # Recurse into subdirectory
+                try:
+                    ftp.cwd(search_base)
+                    ftp.cwd(d)
+                except error_perm:
+                    results.append({
+                        "directory": d,
+                        "status": "error",
+                        "error": "无法进入子目录",
+                        "files": [],
+                    })
+                    continue
+                results.append(_scan_directory(ftp, d, f"{search_base}/{d}", submitter_keyword, min_size))
+
+        ftp.close()
+
+        # Build summary
+        submitted = [r for r in results if r["status"] == "submitted"]
+        empty = [r for r in results if r["status"] == "empty_file"]
+        not_found = [r for r in results if r["status"] == "not_found"]
+        errors = [r for r in results if r["status"] == "error"]
+
+        lines = [
+            f"FTP 作业提交扫描报告",
+            f"关键词: {submitter_keyword}",
+            f"扫描路径: {search_base}",
+            f"扫描目录数: {len(results)}",
+            "",
+            f"── 汇总 ──",
+            f"已提交: {len(submitted)}",
+            f"空文件: {len(empty)}",
+            f"未提交: {len(not_found)}",
+            f"读取失败: {len(errors)}",
+            "",
+        ]
+
+        # Detail: submitted
+        if submitted:
+            lines.append("── 已提交 ──")
+            for r in submitted:
+                for f in r["files"]:
+                    lines.append(f"  ✓ {r['directory']}/{f['filename']}  ({f['size_display']}, 修改: {f['modify']})")
+            lines.append("")
+
+        # Detail: empty files
+        if empty:
+            lines.append("── 空文件（可能需要重新提交）──")
+            for r in empty:
+                for f in r["files"]:
+                    lines.append(f"  ⚠ {r['directory']}/{f['filename']}  ({f['size_display']})")
+            lines.append("")
+
+        # Detail: not found
+        if not_found:
+            lines.append("── 未提交 ──")
+            for r in not_found:
+                lines.append(f"  ✗ {r['directory']}")
+            lines.append("")
+
+        # Detail: errors
+        if errors:
+            lines.append("── 读取失败 ──")
+            for r in errors:
+                lines.append(f"  ! {r['directory']}: {r.get('error', '未知错误')}")
+            lines.append("")
+
         return "\n".join(lines)

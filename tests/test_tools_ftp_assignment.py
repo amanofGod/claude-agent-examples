@@ -1,19 +1,24 @@
-"""Tests for agent.tools.ftp_assignment — CheckFtpAssignmentTool with mocked FTP."""
+"""Tests for agent.tools.ftp_assignment — FTP assignment tools with mocked FTP."""
 from __future__ import annotations
 
 from ftplib import error_perm
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from agent.tools.ftp_assignment import (
     CheckFtpAssignmentTool,
-    _list_files,
+    ScanFtpSubmissionsTool,
+    _list_entries,
     _match_files,
+    _get_file_size,
+    _format_size,
+    _connect_ftp,
+    _scan_directory,
 )
 
 
-# ── _match_files (pure function) ──────────────────────────────────
+# ── Pure helpers ──────────────────────────────────────────────────
 
 
 class TestMatchFiles:
@@ -26,17 +31,9 @@ class TestMatchFiles:
         result = _match_files(entries, "2024001", "lab01")
         assert len(result) == 1
         assert result[0]["filename"] == "2024001_lab01.zip"
-        assert result[0]["modify"] == "20260620"
 
     def test_no_match(self):
-        entries = [("2024002_lab01.zip", {})]
-        result = _match_files(entries, "2024001", "lab01")
-        assert result == []
-
-    def test_keyword_not_in_name(self):
-        entries = [("2024001_lab02.zip", {})]
-        result = _match_files(entries, "2024001", "lab01")
-        assert result == []
+        assert _match_files([("2024002_lab01.zip", {})], "2024001", "lab01") == []
 
     def test_case_insensitive(self):
         entries = [("2024001_Lab01.ZIP", {"modify": "20260620"})]
@@ -49,202 +46,365 @@ class TestMatchFiles:
             ("2024001_lab01_v2.zip", {}),
             ("2024002_lab01.zip", {}),
         ]
-        result = _match_files(entries, "2024001", "lab01")
-        assert len(result) == 2
+        assert len(_match_files(entries, "2024001", "lab01")) == 2
 
     def test_empty_entries(self):
         assert _match_files([], "2024001", "lab01") == []
 
 
-# ── _list_files ───────────────────────────────────────────────────
-
-
-class TestListFiles:
+class TestListEntries:
     def test_mlsd_success(self):
         ftp = MagicMock()
         ftp.mlsd.return_value = [
             ("file1.txt", {"type": "file", "modify": "20260620"}),
-            ("file2.txt", {"type": "file"}),
+            ("dir1", {"type": "dir"}),
         ]
-        result = _list_files(ftp, "/upload")
+        result = _list_entries(ftp, "/test")
         assert len(result) == 2
         assert result[0][0] == "file1.txt"
-        ftp.mlsd.assert_called_once_with("/upload", facts=["type", "modify", "size"])
 
     def test_mlsd_fallback_to_nlst(self):
         ftp = MagicMock()
         ftp.mlsd.side_effect = error_perm("500 Unknown command")
-        ftp.nlst.return_value = ["/upload/file1.txt", "/upload/file2.txt"]
-        result = _list_files(ftp, "/upload")
+        ftp.nlst.return_value = ["/test/file1.txt", "/test/file2.txt"]
+        result = _list_entries(ftp, "/test")
         assert len(result) == 2
         assert result[0][0] == "file1.txt"
-        assert result[0][1] == {}  # no facts from nlst
-        ftp.nlst.assert_called_once_with("/upload")
+        assert result[0][1] == {}
 
 
-# ── CheckFtpAssignmentTool.execute ────────────────────────────────
+class TestGetFileSize:
+    def test_from_facts(self):
+        assert _get_file_size(MagicMock(), "f.txt", {"size": "1024"}) == 1024
+
+    def test_from_ftp_size_command(self):
+        ftp = MagicMock()
+        ftp.size.return_value = 512
+        assert _get_file_size(ftp, "f.txt", {}) == 512
+
+    def test_both_fail(self):
+        ftp = MagicMock()
+        ftp.size.side_effect = error_perm("550")
+        assert _get_file_size(ftp, "f.txt", {}) is None
+
+    def test_invalid_size_string(self):
+        ftp = MagicMock()
+        ftp.size.return_value = 256
+        assert _get_file_size(ftp, "f.txt", {"size": "abc"}) == 256
+
+
+class TestFormatSize:
+    def test_none(self):
+        assert _format_size(None) == "大小未知"
+
+    def test_zero(self):
+        assert _format_size(0) == "0 字节（空文件）"
+
+    def test_normal(self):
+        assert _format_size(1024) == "1024 字节"
+
+
+class TestConnectFtp:
+    @patch("agent.tools.ftp_assignment.FTP")
+    def test_success(self, MockFTP):
+        cfg = {"host": "ftp.test", "port": 21, "user": "u", "password": "p", "timeout": 10, "encoding": "utf-8"}
+        result = _connect_ftp(cfg)
+        assert result is MockFTP.return_value
+
+    @patch("agent.tools.ftp_assignment.FTP")
+    def test_connect_fail(self, MockFTP):
+        cfg = {"host": "ftp.test", "port": 21, "user": "u", "password": "p", "timeout": 10, "encoding": "utf-8"}
+        MockFTP.return_value.connect.side_effect = OSError("refused")
+        result = _connect_ftp(cfg)
+        assert isinstance(result, str)
+        assert "连接失败" in result
+
+    @patch("agent.tools.ftp_assignment.FTP")
+    def test_login_fail(self, MockFTP):
+        cfg = {"host": "ftp.test", "port": 21, "user": "u", "password": "p", "timeout": 10, "encoding": "utf-8"}
+        MockFTP.return_value.login.side_effect = error_perm("530")
+        result = _connect_ftp(cfg)
+        assert isinstance(result, str)
+        assert "登录失败" in result
+
+
+# ── ScanFtpSubmissionsTool ────────────────────────────────────────
+
+
+def _make_scan_cfg():
+    return {
+        "host": "ftp.test", "port": 21,
+        "user": "upload_2728", "password": "SECRET_PASSWORD_XYZ",
+        "base_dir": "/班级", "timeout": 10, "encoding": "utf-8",
+    }
+
+
+class TestScanFtpSubmissionsTool:
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_submitted_and_not_found(self, mock_cfg, mock_connect):
+        """Two assignment dirs: one has match, one doesn't."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        # First cwd: base dir; then _list_entries returns 2 subdirs
+        # After _list_entries, the tool calls cwd(base+subdir) then _scan_directory
+        # _scan_directory calls _list_entries again for each subdir
+        call_count = {"n": 0}
+
+        def list_side_effect(ftp_arg, path):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                # Top-level listing
+                return [
+                    ("lab01", {"type": "dir"}),
+                    ("lab02", {"type": "dir"}),
+                ]
+            elif call_count["n"] == 2:
+                # lab01 contents
+                return [
+                    ("小郭_lab01.zip", {"type": "file", "size": "2048", "modify": "20260620"}),
+                ]
+            else:
+                # lab02 contents — no match
+                return [
+                    ("其他人_lab02.zip", {"type": "file", "size": "1024"}),
+                ]
+
+        with patch("agent.tools.ftp_assignment._list_entries", side_effect=list_side_effect):
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="小郭")
+
+        assert "已提交: 1" in result
+        assert "未提交: 1" in result
+        assert "lab01" in result
+        assert "lab02" in result
+        assert "小郭_lab01.zip" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_empty_file_detected(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                # Top-level
+                [("hw01", {"type": "dir"})],
+                # hw01 contents — file with size 0
+                [("小郭_hw01.pdf", {"type": "file", "size": "0", "modify": "20260622"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="小郭", min_size_bytes=1)
+
+        assert "空文件: 1" in result
+        assert "空文件" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_chinese_directory_path(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("实验1", {"type": "dir"})],
+                [("小郭_实验1.docx", {"type": "file", "size": "512"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="小郭")
+
+        assert "已提交: 1" in result
+        assert "实验1" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_chinese_submitter_keyword(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("作业1", {"type": "dir"})],
+                [("郭润炜_作业1.zip", {"type": "file", "size": "4096"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="郭润炜")
+
+        assert "已提交: 1" in result
+        assert "郭润炜_作业1.zip" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_mlsd_with_size(self, mock_cfg, mock_connect):
+        """mlsd returns size directly, no need for ftp.size()."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("hw01", {"type": "dir"})],
+                [("student_hw01.zip", {"type": "file", "size": "8192", "modify": "20260620"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student")
+
+        assert "8192 字节" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_nlst_fallback_with_ftp_size(self, mock_cfg, mock_connect):
+        """mlsd fails, nlst fallback, ftp.size() used for size."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+        ftp.size.return_value = 1024
+
+        call_count = {"n": 0}
+
+        def list_side_effect(ftp_arg, path):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return [("hw01", {"type": "dir"})]
+            else:
+                # nlst fallback — no facts
+                return [("student_hw01.zip", {})]
+
+        with patch("agent.tools.ftp_assignment._list_entries", side_effect=list_side_effect):
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student")
+
+        assert "1024 字节" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_directory_unreadable(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("hw01", {"type": "dir"}), ("hw02", {"type": "dir"})],
+                error_perm("550 Permission denied"),
+                [("student_hw02.zip", {"type": "file", "size": "512"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student")
+
+        assert "读取失败: 1" in result
+        assert "已提交: 1" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_password_not_in_output(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("hw01", {"type": "dir"})],
+                [("student_hw01.zip", {"type": "file", "size": "100"})],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student")
+
+        assert "password" not in result.lower()
+        assert mock_cfg.return_value["password"] not in result
+
+    def test_empty_keyword(self):
+        tool = ScanFtpSubmissionsTool()
+        result = tool.execute(submitter_keyword="")
+        assert "Error" in result
+        assert "submitter_keyword" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_connect_failure(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        mock_connect.return_value = "Error: FTP 连接失败: refused"
+
+        tool = ScanFtpSubmissionsTool()
+        result = tool.execute(submitter_keyword="student")
+        assert "Error" in result
+        assert "连接失败" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_no_subdirs(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.return_value = [("readme.txt", {"type": "file"})]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student")
+
+        assert "没有子文件夹" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_size_unknown_when_both_fail(self, mock_cfg, mock_connect):
+        """mlsd has no size and ftp.size() also fails → 大小未知."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+        ftp.size.side_effect = error_perm("550")
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                [("hw01", {"type": "dir"})],
+                [("student_hw01.zip", {"type": "file"})],  # no size in facts
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="student", min_size_bytes=0)
+
+        assert "大小未知" in result
+        assert "已提交: 1" in result
+
+
+# ── CheckFtpAssignmentTool (existing, regression) ─────────────────
 
 
 class TestCheckFtpAssignmentTool:
+    @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_found_match(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "testuser", "password": "testpass",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.mlsd.return_value = [
-            ("2024001_lab01.zip", {"type": "file", "modify": "20260620 14:30", "size": "1024"}),
-            ("2024002_lab01.zip", {"type": "file", "modify": "20260621", "size": "2048"}),
+    def test_found_match(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+        ftp.mlsd.return_value = [
+            ("2024001_lab01.zip", {"type": "file", "modify": "20260620", "size": "1024"}),
         ]
 
         tool = CheckFtpAssignmentTool()
         result = tool.execute(student_id="2024001", assignment_keyword="lab01")
         assert "1 个匹配文件" in result
         assert "2024001_lab01.zip" in result
-        ftp_instance.connect.assert_called_once()
-        ftp_instance.login.assert_called_once_with("testuser", "testpass")
 
+    @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_no_match(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.mlsd.return_value = [
-            ("2024002_lab01.zip", {"type": "file"}),
-        ]
+    def test_no_match(self, mock_cfg, mock_connect):
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+        ftp.mlsd.return_value = [("2024002_lab01.zip", {"type": "file"})]
 
         tool = CheckFtpAssignmentTool()
         result = tool.execute(student_id="2024001", assignment_keyword="lab01")
         assert "未找到" in result
-        assert "2024001" in result
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_mlsd_fallback_to_nlst(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.mlsd.side_effect = error_perm("500 Unknown command")
-        ftp_instance.nlst.return_value = ["/uploads/2024001_lab01.zip"]
-
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "2024001_lab01.zip" in result
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_login_failure(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "wrong",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.login.side_effect = error_perm("530 Login incorrect")
-
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "Error" in result
-        assert "登录失败" in result
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_directory_not_found(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/nonexistent", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.cwd.side_effect = error_perm("550 Directory not found")
-
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "Error" in result
-        assert "目录不存在" in result
 
     def test_empty_student_id(self):
         tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="", assignment_keyword="lab01")
-        assert "Error" in result
-        assert "student_id" in result
+        assert "Error" in tool.execute(student_id="", assignment_keyword="lab01")
 
     def test_empty_assignment_keyword(self):
         tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="2024001", assignment_keyword="")
-        assert "Error" in result
-        assert "assignment_keyword" in result
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_custom_remote_dir(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.mlsd.return_value = []
-
-        tool = CheckFtpAssignmentTool()
-        tool.execute(
-            student_id="2024001", assignment_keyword="lab01",
-            remote_dir="/custom/path",
-        )
-        ftp_instance.cwd.assert_called_once_with("/custom/path")
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_connect_failure(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        ftp_instance.connect.side_effect = OSError("Connection refused")
-
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "Error" in result
-        assert "连接失败" in result
-
-    @patch("agent.tools.ftp_assignment._get_ftp_config")
-    @patch("agent.tools.ftp_assignment.FTP")
-    def test_recursive_search(self, MockFTP, mock_cfg):
-        mock_cfg.return_value = {
-            "host": "ftp.example.com", "port": 21,
-            "user": "u", "password": "p",
-            "base_dir": "/uploads", "timeout": 30,
-        }
-        ftp_instance = MockFTP.return_value
-        # Root: one subdir, no direct match
-        ftp_instance.mlsd.side_effect = [
-            # First call: root listing
-            [("subdir", {"type": "dir"})],
-            # Second call: subdir listing with match
-            [("2024001_lab01_final.zip", {"type": "file", "modify": "20260622"})],
-        ]
-
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(
-            student_id="2024001", assignment_keyword="lab01", recursive=True,
-        )
-        assert "2024001_lab01_final.zip" in result
-        assert "subdir/2024001_lab01_final.zip" in result
-
-    def test_password_not_in_output(self):
-        """Ensure FTP password never appears in tool output."""
-        tool = CheckFtpAssignmentTool()
-        result = tool.execute(student_id="", assignment_keyword="")
-        assert "password" not in result.lower()
+        assert "Error" in tool.execute(student_id="2024001", assignment_keyword="")

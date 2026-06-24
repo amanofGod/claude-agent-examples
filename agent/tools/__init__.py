@@ -17,7 +17,7 @@ from .filesystem import ReadFileTool, WriteFileTool, EditFileTool
 from .search import GlobTool, GrepTool
 from .todo import TodoStore, UpdateTodosTool
 from .dispatch import DispatchSubagentTool
-from .ftp_assignment import CheckFtpAssignmentTool
+from .ftp_assignment import CheckFtpAssignmentTool, ScanFtpSubmissionsTool
 
 __all__ = [
     "Tool",
@@ -43,4 +43,5 @@ __all__ = [
     "UpdateTodosTool",
     "DispatchSubagentTool",
     "CheckFtpAssignmentTool",
+    "ScanFtpSubmissionsTool",
 ]
