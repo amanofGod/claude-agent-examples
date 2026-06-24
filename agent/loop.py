@@ -21,6 +21,7 @@ from .tools import (
     LoadSkill, RunCommand, ToolRegistry, WebFetch,
     ReadFileTool, WriteFileTool, EditFileTool, GlobTool, GrepTool,
     TodoStore, UpdateTodosTool, DispatchSubagentTool,
+    CheckFtpAssignmentTool,
 )
 from .tools.team import (
     SpawnTeammateTool, ListTeammatesTool, SendMessageTool, ReadInboxTool,
@@ -81,6 +82,8 @@ class AgentLoop:
         registry.register(EditFileTool(workspace))
         registry.register(GlobTool(workspace))
         registry.register(GrepTool(workspace))
+
+        registry.register(CheckFtpAssignmentTool())
 
         self.todos = TodoStore()
         registry.register(UpdateTodosTool(self.todos))
