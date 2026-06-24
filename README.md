@@ -187,15 +187,9 @@ python -m pytest tests/ -v
 - **依赖精简**：仅 5 个直接依赖（`openai`、`jinja2`、`pyyaml`、`python-dotenv`、`httpx`），无冗余包
 - **初始化拆分**：`AgentLoop.__init__` 拆分为 `_setup_tools()`、`_setup_team()`、`_setup_subagents()`、`_run_startup_compaction()` 四个职责单一的方法
 
-## HK Boss Mode（可选）
+## 子代理班底
 
-港片大佬风格的角色包装，不影响核心 Agent 逻辑。设置环境变量即可开启：
-
-```env
-AGENT_PERSONA=hk_boss
-```
-
-开启后，用户是"大佬"，子 Agent 按港片风格命名和分工：
+用户是"大佬"，子代理按分工命名和派活：
 
 | 小弟 | 专长 | 权限 |
 |------|------|------|
@@ -207,5 +201,3 @@ AGENT_PERSONA=hk_boss
 | 查数东 | FTP 作业检查 | 只读+执行 |
 | 守门辉 | 安全检查、密钥泄露排查 | 只读+执行 |
 | 阿强/阿明 | 轻量跑腿 | 只读+执行 |
-
-不设置 `AGENT_PERSONA` 时，使用默认的"大内总管"模式。
