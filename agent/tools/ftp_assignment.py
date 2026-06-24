@@ -213,6 +213,31 @@ class CheckFtpAssignmentTool(Tool):
 # ── Tool 2: scan_ftp_submissions ──────────────────────────────────
 
 
+def _collect_files(
+    ftp: FTP,
+    entries: list[tuple[str, dict]],
+    keyword_lower: str,
+    min_size: int,
+) -> list[dict[str, Any]]:
+    """Collect files from entries whose name contains the keyword."""
+    files = []
+    for name, facts in entries:
+        if facts.get("type") == "dir":
+            continue
+        if name in (".", ".."):
+            continue
+        if keyword_lower not in name.lower():
+            continue
+        size = _get_file_size(ftp, name, facts)
+        files.append({
+            "filename": name,
+            "size": size,
+            "size_display": _format_size(size),
+            "modify": facts.get("modify", "N/A"),
+        })
+    return files
+
+
 def _scan_directory(
     ftp: FTP,
     dir_name: str,
@@ -222,11 +247,17 @@ def _scan_directory(
 ) -> dict:
     """Scan a single assignment directory for matching submissions.
 
-    Returns a dict with status info for this directory.
+    Supports two structures:
+    1. Files directly in the assignment directory matching the keyword.
+    2. A student personal subdirectory (e.g. "2340231121 郭润炜") whose name
+       matches the keyword, then files inside that subdirectory.
+
+    Returns a dict with status, matched_by, and file list.
     """
     result: dict[str, Any] = {
         "directory": dir_name,
         "status": "not_found",
+        "matched_by": None,
         "files": [],
     }
     try:
@@ -237,30 +268,69 @@ def _scan_directory(
         return result
 
     keyword_lower = keyword.lower()
-    for name, facts in entries:
-        if facts.get("type") == "dir":
-            continue  # skip subdirectories within an assignment folder
-        if keyword_lower not in name.lower():
-            continue
 
-        size = _get_file_size(ftp, name, facts)
-        file_info: dict[str, Any] = {
-            "filename": name,
-            "size": size,
-            "size_display": _format_size(size),
-            "modify": facts.get("modify", "N/A"),
-        }
-        result["files"].append(file_info)
+    # Strategy 1: direct file matches
+    direct_files = _collect_files(ftp, entries, keyword_lower, min_size)
+    if direct_files:
+        result["files"] = direct_files
+        result["matched_by"] = "file_name"
+        if all(f["size"] is not None and f["size"] < min_size for f in direct_files):
+            result["status"] = "empty_file"
+        else:
+            result["status"] = "submitted"
+        return result
 
-    if not result["files"]:
-        result["status"] = "not_found"
-    elif all(
-        (f["size"] is not None and f["size"] < min_size)
-        for f in result["files"]
-    ):
-        result["status"] = "empty_file"
-    else:
-        result["status"] = "submitted"
+    # Strategy 2: student personal subdirectory
+    subdirs = [
+        (name, facts) for name, facts in entries
+        if facts.get("type") == "dir" and name not in (".", "..")
+        and keyword_lower in name.lower()
+    ]
+
+    if subdirs:
+        # Use the first matching subdirectory
+        sub_name, _ = subdirs[0]
+        try:
+            ftp.cwd(sub_name)
+        except error_perm:
+            result["status"] = "error"
+            result["error"] = f"无法进入子目录: {sub_name}"
+            return result
+
+        try:
+            sub_entries = _list_entries(ftp, ".")
+        except all_errors as e:
+            result["status"] = "error"
+            result["error"] = f"无法读取子目录: {e}"
+            return result
+
+        # Collect all files in the student directory (not filtering by keyword)
+        sub_files = []
+        for name, facts in sub_entries:
+            if facts.get("type") == "dir":
+                continue
+            if name in (".", ".."):
+                continue
+            size = _get_file_size(ftp, name, facts)
+            sub_files.append({
+                "filename": f"{sub_name}/{name}",
+                "size": size,
+                "size_display": _format_size(size),
+                "modify": facts.get("modify", "N/A"),
+            })
+
+        if sub_files:
+            result["files"] = sub_files
+            result["matched_by"] = "directory_name"
+            if all(f["size"] is not None and f["size"] < min_size for f in sub_files):
+                result["status"] = "empty_file"
+            else:
+                result["status"] = "submitted"
+        else:
+            # Student directory exists but is empty
+            result["status"] = "empty_dir"
+            result["matched_by"] = "directory_name"
+            result["error"] = f"学生目录 {sub_name} 存在但无文件"
 
     return result
 
@@ -374,7 +444,7 @@ class ScanFtpSubmissionsTool(Tool):
 
         # Build summary
         submitted = [r for r in results if r["status"] == "submitted"]
-        empty = [r for r in results if r["status"] == "empty_file"]
+        empty = [r for r in results if r["status"] in ("empty_file", "empty_dir")]
         not_found = [r for r in results if r["status"] == "not_found"]
         errors = [r for r in results if r["status"] == "error"]
 
@@ -386,7 +456,7 @@ class ScanFtpSubmissionsTool(Tool):
             "",
             f"── 汇总 ──",
             f"已提交: {len(submitted)}",
-            f"空文件: {len(empty)}",
+            f"异常/空: {len(empty)}",
             f"未提交: {len(not_found)}",
             f"读取失败: {len(errors)}",
             "",
@@ -397,15 +467,25 @@ class ScanFtpSubmissionsTool(Tool):
             lines.append("── 已提交 ──")
             for r in submitted:
                 for f in r["files"]:
-                    lines.append(f"  ✓ {r['directory']}/{f['filename']}  ({f['size_display']}, 修改: {f['modify']})")
+                    matched = r.get("matched_by", "")
+                    lines.append(
+                        f"  ✓ {r['directory']}/{f['filename']}"
+                        f"  ({f['size_display']}, 修改: {f['modify']}"
+                        f"{', 匹配: ' + matched if matched else ''})"
+                    )
             lines.append("")
 
-        # Detail: empty files
+        # Detail: empty / abnormal
         if empty:
-            lines.append("── 空文件（可能需要重新提交）──")
+            lines.append("── 异常/空提交（需要确认）──")
             for r in empty:
-                for f in r["files"]:
-                    lines.append(f"  ⚠ {r['directory']}/{f['filename']}  ({f['size_display']})")
+                if r["files"]:
+                    for f in r["files"]:
+                        lines.append(
+                            f"  ⚠ {r['directory']}/{f['filename']}  ({f['size_display']})"
+                        )
+                else:
+                    lines.append(f"  ⚠ {r['directory']}: {r.get('error', '目录为空')}")
             lines.append("")
 
         # Detail: not found

@@ -199,7 +199,7 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭", min_size_bytes=1)
 
-        assert "空文件: 1" in result
+        assert "异常/空: 1" in result
         assert "空文件" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -368,6 +368,86 @@ class TestScanFtpSubmissionsTool:
 
         assert "大小未知" in result
         assert "已提交: 1" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_student_personal_subdirectory(self, mock_cfg, mock_connect):
+        """Files inside a student-named subdirectory (e.g. "2340231121 郭润炜/")
+        should be detected, not reported as not_found."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list, \
+             patch("agent.tools.ftp_assignment._get_file_size") as mock_size:
+            # Top-level: two assignment dirs
+            # 第1周: no direct file match, but has student subdir
+            # 第2周: direct file match
+            mock_list.side_effect = [
+                # Top-level listing
+                [("第1周", {"type": "dir"}), ("第2周", {"type": "dir"})],
+                # 第1周: no direct file, but has student subdir
+                [("2340231121 郭润炜", {"type": "dir"})],
+                # Inside student subdir: one file
+                [("实验报告.docx", {"type": "file", "size": "5000", "modify": "20260620"})],
+                # 第2周: direct file match
+                [("2340231121-郭润炜-实验2.docx", {"type": "file", "size": "3000", "modify": "20260621"})],
+            ]
+            mock_size.side_effect = [5000, 3000]
+
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="郭润炜", min_size_bytes=1)
+
+        assert "已提交: 2" in result
+        assert "未提交: 0" in result
+        assert "2340231121 郭润炜/实验报告.docx" in result
+        assert "directory_name" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_student_subdir_empty(self, mock_cfg, mock_connect):
+        """Student personal subdirectory exists but is empty → empty_dir status."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list:
+            mock_list.side_effect = [
+                # Top-level
+                [("第1周", {"type": "dir"})],
+                # 第1周: no direct file, has student subdir
+                [("2340231121 郭润炜", {"type": "dir"})],
+                # Student subdir: empty
+                [],
+            ]
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="郭润炜")
+
+        assert "异常" in result
+        assert "无文件" in result
+
+    @patch("agent.tools.ftp_assignment._connect_ftp")
+    @patch("agent.tools.ftp_assignment._get_ftp_config")
+    def test_student_subdir_keyword_match(self, mock_cfg, mock_connect):
+        """Student subdir matched by student ID (not full name)."""
+        mock_cfg.return_value = _make_scan_cfg()
+        ftp = MagicMock()
+        mock_connect.return_value = ftp
+
+        with patch("agent.tools.ftp_assignment._list_entries") as mock_list, \
+             patch("agent.tools.ftp_assignment._get_file_size") as mock_size:
+            mock_list.side_effect = [
+                [("第1周", {"type": "dir"})],
+                [("2340231121 郭润炜", {"type": "dir"})],
+                [("实验报告.docx", {"type": "file"})],
+            ]
+            mock_size.return_value = 2048
+
+            tool = ScanFtpSubmissionsTool()
+            result = tool.execute(submitter_keyword="2340231121", min_size_bytes=1)
+
+        assert "已提交: 1" in result
+        assert "2340231121 郭润炜" in result
 
 
 # ── CheckFtpAssignmentTool (existing, regression) ─────────────────
