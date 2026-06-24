@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .llm_adapter import CompatClient, create_client
+from .ftp_profiles import FtpProfileManager
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -21,7 +22,7 @@ from .tools import (
     LoadSkill, RunCommand, ToolRegistry, WebFetch,
     ReadFileTool, WriteFileTool, EditFileTool, GlobTool, GrepTool,
     TodoStore, UpdateTodosTool, DispatchSubagentTool,
-    CheckFtpAssignmentTool, ScanFtpSubmissionsTool,
+    CheckFtpAssignmentTool, ScanFtpSubmissionsTool, ManageFtpProfilesTool,
 )
 from .tools.team import (
     SpawnTeammateTool, ListTeammatesTool, SendMessageTool, ReadInboxTool,
@@ -83,8 +84,10 @@ class AgentLoop:
         registry.register(GlobTool(workspace))
         registry.register(GrepTool(workspace))
 
+        self.ftp_profiles = FtpProfileManager()
         registry.register(CheckFtpAssignmentTool())
-        registry.register(ScanFtpSubmissionsTool())
+        registry.register(ScanFtpSubmissionsTool(profile_manager=self.ftp_profiles))
+        registry.register(ManageFtpProfilesTool(profile_manager=self.ftp_profiles))
 
         self.todos = TodoStore()
         registry.register(UpdateTodosTool(self.todos))

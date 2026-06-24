@@ -339,8 +339,13 @@ def _scan_directory(
     submitter_keyword=StringSchema(
         "提交者关键词，如姓名（小郭）、全名（郭润炜）或学号（2340231121），用于匹配文件名"
     ),
+    course=StringSchema(
+        "课程名称或别名，从已保存的课程配置中读取 FTP 连接信息。"
+        "提供后将忽略 base_dir 参数，使用课程配置中的路径和账号。",
+        nullable=True,
+    ),
     base_dir=StringSchema(
-        "FTP 上的班级根目录（默认使用 FTP_BASE_DIR 环境变量）",
+        "FTP 上的班级根目录（未指定 course 时使用，或覆盖课程配置的路径）",
         nullable=True,
     ),
     max_depth=IntegerSchema(
@@ -356,12 +361,17 @@ class ScanFtpSubmissionsTool(Tool):
         "扫描 FTP 班级目录下所有作业文件夹，检查某个学生的提交情况。"
         "自动遍历每个子目录，按关键词匹配文件名，返回每个作业的提交状态和文件大小。"
         "适用于：检查某学生是否交完所有作业、发现空文件或未提交的作业。"
+        "可通过 course 参数使用已保存的课程配置。"
     )
     read_only = True
+
+    def __init__(self, profile_manager=None):
+        self._pm = profile_manager
 
     def execute(
         self,
         submitter_keyword: str,
+        course: str | None = None,
         base_dir: str | None = None,
         max_depth: int | None = None,
         min_size_bytes: int | None = None,
@@ -370,13 +380,29 @@ class ScanFtpSubmissionsTool(Tool):
         if not submitter_keyword.strip():
             return "Error: submitter_keyword 不能为空"
 
-        cfg = _get_ftp_config()
-        if not cfg["host"]:
-            return "Error: FTP_HOST 环境变量未设置"
-        if not cfg["user"]:
-            return "Error: FTP_USER 环境变量未设置"
+        # Resolve config: course profile > env vars
+        cfg = None
+        course_info = ""
+        if course and self._pm:
+            resolved = self._pm.resolve_connection(course)
+            if isinstance(resolved, str):
+                return resolved
+            cfg = resolved
+            # Override base_dir if not explicitly set
+            if base_dir is None:
+                base_dir = resolved["base_path"]
+            crs = self._pm.resolve_course(course)
+            if crs:
+                course_info = f"课程: {crs.get('subject', course)}"
 
-        search_base = base_dir or cfg["base_dir"]
+        if cfg is None:
+            cfg = _get_ftp_config()
+            if not cfg["host"]:
+                return "Error: FTP_HOST 环境变量未设置，或使用 course 参数指定课程配置"
+            if not cfg["user"]:
+                return "Error: FTP_USER 环境变量未设置，或使用 course 参数指定课程配置"
+
+        search_base = base_dir or cfg.get("base_path") or cfg.get("base_dir", "/")
         depth = max_depth if max_depth is not None else 3
         min_size = min_size_bytes if min_size_bytes is not None else 1
 
@@ -450,6 +476,10 @@ class ScanFtpSubmissionsTool(Tool):
 
         lines = [
             f"FTP 作业提交扫描报告",
+        ]
+        if course_info:
+            lines.append(course_info)
+        lines.extend([
             f"关键词: {submitter_keyword}",
             f"扫描路径: {search_base}",
             f"扫描目录数: {len(results)}",
@@ -460,7 +490,7 @@ class ScanFtpSubmissionsTool(Tool):
             f"未提交: {len(not_found)}",
             f"读取失败: {len(errors)}",
             "",
-        ]
+        ])
 
         # Detail: submitted
         if submitted:
