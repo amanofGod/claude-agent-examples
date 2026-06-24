@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,153 @@ def _mask_password(text: str) -> str:
         text,
         flags=re.IGNORECASE,
     )
+
+
+# ── AssignmentQuery ───────────────────────────────────────────────
+
+
+@dataclass
+class AssignmentQuery:
+    """Structured query extracted from user input."""
+    intent: str = ""            # check_submitted | list_submissions | check_complete
+    subject: str = ""           # 课程名称/科目
+    username: str = ""          # FTP 用户名
+    password: str = ""          # FTP 密码（明文，仅内存中使用）
+    host: str = ""              # FTP 主机
+    port: int = 21
+    encoding: str = "utf-8"
+    base_path: str = ""         # FTP 根路径
+    student_keywords: list[str] = field(default_factory=list)  # 姓名/学号关键词
+    expected_assignments: list[str] = field(default_factory=list)  # 应交作业清单
+    course_name: str = ""       # 已匹配的课程配置名
+
+    def masked_summary(self) -> str:
+        """Return a human-readable summary with password masked."""
+        lines = [
+            f"意图: {self.intent}",
+            f"科目: {self.subject or '(未指定)'}",
+            f"FTP: {self.host}:{self.port}" if self.host else "FTP: (未指定)",
+            f"账号: {self.username or '(未指定)'}",
+            f"密码: {'***' if self.password else '(未指定)'}",
+            f"路径: {self.base_path or '(未指定)'}",
+            f"学生关键词: {', '.join(self.student_keywords) or '(未指定)'}",
+        ]
+        if self.expected_assignments:
+            lines.append(f"预期作业 ({len(self.expected_assignments)} 项): {', '.join(self.expected_assignments)}")
+        else:
+            lines.append("预期作业: 未设置")
+        if self.course_name:
+            lines.append(f"匹配课程: {self.course_name}")
+        return "\n".join(lines)
+
+
+def analyze_query(query: AssignmentQuery) -> dict[str, Any]:
+    """Analyze a query and determine what's missing.
+
+    Returns:
+        {
+            "ready": bool,          # Whether enough info to proceed
+            "intent": str,          # Resolved intent
+            "missing": list[str],   # Missing required fields
+            "warnings": list[str],  # Non-blocking warnings
+            "can_check_complete": bool,  # Whether completeness check is possible
+        }
+    """
+    missing = []
+    warnings = []
+
+    # Determine intent if not set
+    intent = query.intent
+    if not intent:
+        if query.expected_assignments:
+            intent = "check_complete"
+        else:
+            intent = "list_submissions"
+        query.intent = intent
+
+    # Base requirements for any FTP operation
+    if not query.host and not query.course_name:
+        missing.append("host（FTP 服务器地址）")
+    if not query.username and not query.course_name:
+        missing.append("username（FTP 用户名）")
+    if not query.password and not query.course_name:
+        missing.append("password（FTP 密码）")
+    if not query.base_path and not query.course_name:
+        missing.append("base_path（FTP 根路径）")
+    if not query.student_keywords:
+        missing.append("student_keywords（学生姓名或学号）")
+
+    # Intent-specific requirements
+    can_check_complete = bool(query.expected_assignments)
+    if intent == "check_complete" and not query.expected_assignments:
+        warnings.append("缺少 expected_assignments，将降级为 list_submissions 模式")
+
+    ready = len(missing) == 0
+
+    return {
+        "ready": ready,
+        "intent": intent,
+        "missing": missing,
+        "warnings": warnings,
+        "can_check_complete": can_check_complete,
+    }
+
+
+def check_completeness(
+    scan_results: list[dict],
+    expected_assignments: list[str],
+    student_keywords: list[str],
+) -> dict[str, Any]:
+    """Compare scan results against expected assignments.
+
+    Returns:
+        {
+            "total_expected": int,
+            "submitted_count": int,
+            "missing_count": int,
+            "submitted_items": list[str],   # matched expected assignment names
+            "missing_items": list[str],     # expected but not found
+            "extra_items": list[str],       # found but not in expected list
+        }
+    """
+    # Build set of directory names that have submissions
+    submitted_dirs: set[str] = set()
+    for r in scan_results:
+        if r.get("status") == "submitted":
+            submitted_dirs.add(r["directory"])
+
+    # Match expected assignments against submitted directories
+    submitted_items = []
+    missing_items = []
+    for expected in expected_assignments:
+        found = False
+        for dirname in submitted_dirs:
+            if expected.lower() in dirname.lower() or dirname.lower() in expected.lower():
+                found = True
+                break
+        if found:
+            submitted_items.append(expected)
+        else:
+            missing_items.append(expected)
+
+    # Find extra submissions (submitted but not in expected list)
+    extra_items = []
+    for dirname in submitted_dirs:
+        matched = any(
+            expected.lower() in dirname.lower() or dirname.lower() in expected.lower()
+            for expected in expected_assignments
+        )
+        if not matched:
+            extra_items.append(dirname)
+
+    return {
+        "total_expected": len(expected_assignments),
+        "submitted_count": len(submitted_items),
+        "missing_count": len(missing_items),
+        "submitted_items": submitted_items,
+        "missing_items": missing_items,
+        "extra_items": extra_items,
+    }
 
 
 class FtpProfileManager:

@@ -1,6 +1,7 @@
 """FTP assignment tools — check and scan student submissions on an FTP server."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 from ftplib import FTP, error_perm, all_errors
@@ -348,6 +349,11 @@ def _scan_directory(
         "FTP 上的班级根目录（未指定 course 时使用，或覆盖课程配置的路径）",
         nullable=True,
     ),
+    expected_assignments=StringSchema(
+        "应交作业清单，JSON 数组字符串，如 '[\"第1周\",\"第2周\",\"第3周\"]'。"
+        "提供后会对比已提交目录，输出缺失项。也可从课程配置中自动读取。",
+        nullable=True,
+    ),
     max_depth=IntegerSchema(
         "最大递归深度（默认 3）", minimum=1, maximum=10, nullable=True,
     ),
@@ -373,6 +379,7 @@ class ScanFtpSubmissionsTool(Tool):
         submitter_keyword: str,
         course: str | None = None,
         base_dir: str | None = None,
+        expected_assignments: str | None = None,
         max_depth: int | None = None,
         min_size_bytes: int | None = None,
         **kwargs: Any,
@@ -383,6 +390,7 @@ class ScanFtpSubmissionsTool(Tool):
         # Resolve config: course profile > env vars
         cfg = None
         course_info = ""
+        resolved_expected: list[str] = []
         if course and self._pm:
             resolved = self._pm.resolve_connection(course)
             if isinstance(resolved, str):
@@ -394,6 +402,20 @@ class ScanFtpSubmissionsTool(Tool):
             crs = self._pm.resolve_course(course)
             if crs:
                 course_info = f"课程: {crs.get('subject', course)}"
+                resolved_expected = crs.get("expected_assignments", [])
+
+        # Parse expected_assignments: param > course profile
+        expected_list: list[str] = []
+        if expected_assignments:
+            try:
+                parsed = json.loads(expected_assignments)
+                if isinstance(parsed, list):
+                    expected_list = [str(x) for x in parsed]
+            except (json.JSONDecodeError, TypeError):
+                # Treat as comma-separated
+                expected_list = [x.strip() for x in expected_assignments.split(",") if x.strip()]
+        elif resolved_expected:
+            expected_list = resolved_expected
 
         if cfg is None:
             cfg = _get_ftp_config()
@@ -530,6 +552,29 @@ class ScanFtpSubmissionsTool(Tool):
             lines.append("── 读取失败 ──")
             for r in errors:
                 lines.append(f"  ! {r['directory']}: {r.get('error', '未知错误')}")
+            lines.append("")
+
+        # Completeness check
+        if expected_list:
+            from ..ftp_profiles import check_completeness
+            comp = check_completeness(results, expected_list, [submitter_keyword])
+            lines.append("── 交齐检查 ──")
+            lines.append(f"预期作业: {comp['total_expected']} 项")
+            lines.append(f"已交: {comp['submitted_count']} 项")
+            lines.append(f"缺失: {comp['missing_count']} 项")
+            if comp["missing_items"]:
+                lines.append(f"缺失清单: {', '.join(comp['missing_items'])}")
+            if comp["extra_items"]:
+                lines.append(f"额外提交: {', '.join(comp['extra_items'])}")
+            if comp["missing_count"] == 0:
+                lines.append("结论: ✓ 全部交齐")
+            else:
+                lines.append(f"结论: ✗ 还差 {comp['missing_count']} 项")
+            lines.append("")
+        else:
+            lines.append("── 交齐检查 ──")
+            lines.append("未设置预期作业清单，无法判断是否交齐。")
+            lines.append("请提供 expected_assignments 或在课程配置中设置。")
             lines.append("")
 
         return "\n".join(lines)

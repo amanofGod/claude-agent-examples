@@ -280,3 +280,134 @@ class TestExpectedAssignments:
         pm.add_course("crs1", subject="Test", account="acc1", base_path="/test")
         crs = pm.get_course("crs1")
         assert crs["expected_assignments"] == []
+
+
+# ── AssignmentQuery ───────────────────────────────────────────────
+
+
+from agent.ftp_profiles import AssignmentQuery, analyze_query, check_completeness
+
+
+class TestAssignmentQuery:
+    def test_masked_summary(self):
+        q = AssignmentQuery(
+            intent="check_complete",
+            subject="云服务",
+            username="upload_2728",
+            password="secret123",
+            host="172.16.3.242",
+            base_path="/云服务",
+            student_keywords=["郭润炜"],
+            expected_assignments=["第1周", "第2周"],
+        )
+        summary = q.masked_summary()
+        assert "secret123" not in summary
+        assert "***" in summary
+        assert "云服务" in summary
+        assert "郭润炜" in summary
+
+
+class TestAnalyzeQuery:
+    def test_ready_query(self):
+        q = AssignmentQuery(
+            host="ftp.test",
+            username="user",
+            password="pwd",
+            base_path="/test",
+            student_keywords=["student"],
+        )
+        result = analyze_query(q)
+        assert result["ready"] is True
+        assert result["missing"] == []
+
+    def test_missing_fields(self):
+        q = AssignmentQuery(student_keywords=["student"])
+        result = analyze_query(q)
+        assert result["ready"] is False
+        assert len(result["missing"]) > 0
+
+    def test_intent_inferred_check_complete(self):
+        q = AssignmentQuery(
+            host="ftp.test", username="u", password="p",
+            base_path="/t", student_keywords=["s"],
+            expected_assignments=["第1周"],
+        )
+        result = analyze_query(q)
+        assert result["intent"] == "check_complete"
+        assert result["can_check_complete"] is True
+
+    def test_intent_inferred_list_submissions(self):
+        q = AssignmentQuery(
+            host="ftp.test", username="u", password="p",
+            base_path="/t", student_keywords=["s"],
+        )
+        result = analyze_query(q)
+        assert result["intent"] == "list_submissions"
+        assert result["can_check_complete"] is False
+
+    def test_check_complete_without_expected_warns(self):
+        q = AssignmentQuery(
+            intent="check_complete",
+            host="ftp.test", username="u", password="p",
+            base_path="/t", student_keywords=["s"],
+        )
+        result = analyze_query(q)
+        assert len(result["warnings"]) > 0
+
+    def test_course_name_waives_ftp_fields(self):
+        q = AssignmentQuery(
+            course_name="cloud-2728",
+            student_keywords=["s"],
+        )
+        result = analyze_query(q)
+        # course_name means FTP fields not required
+        assert result["ready"] is True
+
+
+class TestCheckCompleteness:
+    def test_all_submitted(self):
+        scan_results = [
+            {"directory": "第1周", "status": "submitted", "files": [], "matched_by": "file_name"},
+            {"directory": "第2周", "status": "submitted", "files": [], "matched_by": "file_name"},
+            {"directory": "第3周", "status": "submitted", "files": [], "matched_by": "file_name"},
+        ]
+        result = check_completeness(scan_results, ["第1周", "第2周", "第3周"], ["student"])
+        assert result["submitted_count"] == 3
+        assert result["missing_count"] == 0
+        assert result["missing_items"] == []
+
+    def test_partial_submitted(self):
+        scan_results = [
+            {"directory": "第1周", "status": "submitted", "files": [], "matched_by": "file_name"},
+            {"directory": "第2周", "status": "not_found", "files": [], "matched_by": None},
+            {"directory": "第3周", "status": "submitted", "files": [], "matched_by": "file_name"},
+        ]
+        result = check_completeness(scan_results, ["第1周", "第2周", "第3周"], ["student"])
+        assert result["submitted_count"] == 2
+        assert result["missing_count"] == 1
+        assert "第2周" in result["missing_items"]
+
+    def test_extra_submissions(self):
+        scan_results = [
+            {"directory": "第1周", "status": "submitted", "files": [], "matched_by": "file_name"},
+            {"directory": "综合实验", "status": "submitted", "files": [], "matched_by": "file_name"},
+        ]
+        result = check_completeness(scan_results, ["第1周"], ["student"])
+        assert result["submitted_count"] == 1
+        assert "综合实验" in result["extra_items"]
+
+    def test_empty_expected(self):
+        scan_results = [
+            {"directory": "第1周", "status": "submitted", "files": [], "matched_by": "file_name"},
+        ]
+        result = check_completeness(scan_results, [], ["student"])
+        assert result["total_expected"] == 0
+        assert result["submitted_count"] == 0
+
+    def test_fuzzy_match_directory_name(self):
+        """Expected "第1周" matches directory "第1周" via substring."""
+        scan_results = [
+            {"directory": "第1周", "status": "submitted", "files": [], "matched_by": "directory_name"},
+        ]
+        result = check_completeness(scan_results, ["第1周"], ["student"])
+        assert result["submitted_count"] == 1
