@@ -217,11 +217,7 @@ class EditFileTool(_FsTool):
         try:
             fp = self._resolve(path)
             if not fp.exists():
-                if old_text == "":
-                    fp.parent.mkdir(parents=True, exist_ok=True)
-                    fp.write_text(new_text, encoding="utf-8")
-                    return f"Successfully created {fp}"
-                return f"Error: File not found: {path}"
+                return f"Error: File not found: {path}. Use write_file to create new files."
 
             raw = fp.read_bytes()
             uses_crlf = b"\r\n" in raw
@@ -229,10 +225,7 @@ class EditFileTool(_FsTool):
             norm_old = old_text.replace("\r\n", "\n")
 
             if old_text == "":
-                if content.strip():
-                    return f"Error: Cannot create file — {path} already exists and is not empty."
-                fp.write_text(new_text, encoding="utf-8")
-                return f"Successfully edited {fp}"
+                return "Error: old_text cannot be empty. Use write_file to create or overwrite files."
 
             matches = _find_matches(content, norm_old)
             if not matches:
