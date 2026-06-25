@@ -65,11 +65,12 @@ _USERPASS_PATS = [
     re.compile(r'账号密码都是?[\s:：]*(\S+)', re.I),
 ]
 _DIR_PATS = [
-    re.compile(r'(?:路径是这个|路径是|目录是)\s*(/\S+?)(?:\s+学号|\s+用户名|\s+账号|\s+密码|\s+host|\s*$)', re.I),
-    re.compile(r'(?:路径|目录|base_dir)[\s是:：这个]*(/\S+?)(?:\s+学号|\s+用户名|\s+账号|\s+密码|\s+host|\s*$)', re.I),
+    re.compile(r'/(?:\S+/)+(?:\S+)'),  # any path starting with / with multiple segments
+    re.compile(r'(?:路径在这里|路径是这个|路径是|目录是|路径|目录)\s*(/\S+?)(?:\s|$)', re.I),
 ]
 _ID_PATS = [
-    re.compile(r'(?:学号|student)[\s是:：]*(\S+)', re.I),
+    re.compile(r'(?:学号是|学号|student)[\s是:：]*(\d{8,12})', re.I),
+    re.compile(r'\b(\d{8,12})\b'),  # bare student ID number
 ]
 
 
@@ -98,7 +99,9 @@ def _extract_dir(text: str) -> str:
     for p in _DIR_PATS:
         m = p.search(text)
         if m:
-            path = m.group(1).strip().rstrip("，。,.、；;")
+            # Use group 1 if capture group exists, else group 0
+            path = (m.group(1) if m.lastindex else m.group(0)).strip()
+            path = path.rstrip("，。,.、；;")
             return _clean_path(path)
     return ""
 

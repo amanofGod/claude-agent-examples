@@ -214,9 +214,21 @@ class AgentLoop:
 
         # Pending: try to fill missing fields from this input
         if self.pending_ftp and not self.pending_ftp.is_complete():
+            # First check if .env has connection params we can fill
+            if not self.pending_ftp.host:
+                last = load_last_params()
+                if last:
+                    self.pending_ftp.host = last.host
+                    self.pending_ftp.username = last.username
+                    self.pending_ftp.password = last.password
+                    self.pending_ftp.encoding = last.encoding
+                    self.pending_ftp.port = last.port
+
             # Try parsing this line for any params
             extras = parse_full_params(command)
             if extras:
+                if not self.pending_ftp.host and extras.host:
+                    self.pending_ftp.host = extras.host
                 if not self.pending_ftp.base_dir and extras.base_dir:
                     self.pending_ftp.base_dir = extras.base_dir
                 if not self.pending_ftp.submitter_keyword and extras.submitter_keyword:
@@ -227,7 +239,6 @@ class AgentLoop:
                     self.pending_ftp.username = extras.username
                 if self.pending_ftp.is_complete():
                     return self._execute_scan(self.pending_ftp)
-                # Still incomplete
                 return f"已记录，还差: {', '.join(self.pending_ftp.missing())}"
 
             # Try student ID alone
@@ -237,12 +248,30 @@ class AgentLoop:
                     return self._execute_scan(self.pending_ftp)
                 return f"学号已记录，还差: {', '.join(self.pending_ftp.missing())}"
 
-            # Try path alone (starts with /)
-            if not self.pending_ftp.base_dir and command.startswith("/"):
-                self.pending_ftp.base_dir = command.strip()
+            # Try path (contains /)
+            if not self.pending_ftp.base_dir and "/" in command:
+                # Extract path from natural language
+                import re
+                m = re.search(r'/?\S*/\S+', command)
+                if m:
+                    self.pending_ftp.base_dir = m.group(0).strip().rstrip("，。,. ")
+                else:
+                    self.pending_ftp.base_dir = command.strip()
                 if self.pending_ftp.is_complete():
                     return self._execute_scan(self.pending_ftp)
                 return f"路径已记录，还差: {', '.join(self.pending_ftp.missing())}"
+
+            # Try student ID from natural text (if not already extracted)
+            if not self.pending_ftp.submitter_keyword:
+                import re
+                m = re.search(r'(?:学号|student)[\s是:：]*(\d{8,12})', command, re.I)
+                if not m:
+                    m = re.search(r'\b(\d{8,12})\b', command)
+                if m:
+                    self.pending_ftp.submitter_keyword = m.group(1)
+                    if self.pending_ftp.is_complete():
+                        return self._execute_scan(self.pending_ftp)
+                    return f"学号已记录，还差: {', '.join(self.pending_ftp.missing())}"
 
         # Entry 1: full params in one line
         params = parse_full_params(command)
@@ -289,9 +318,13 @@ class AgentLoop:
                     f"  匹配: {last.submitter_keyword or '未设置'}\n"
                     f"  回复学号直接查，或输入完整参数重新配置。"
                 )
+            # No config found but it's an FTP query → set pending so next input is handled
+            self.pending_ftp = FtpScanParams()
             return (
-                "没有找到 FTP 配置。请用完整参数格式：\n"
-                "查作业 host172.16.3.242 用户名xxx 密码xxx 路径/xxx 学号xxx"
+                "没有找到 FTP 配置。请提供：\n"
+                "  服务器地址（host）、用户名、密码、路径、学号\n"
+                "  比如直接发：路径/xxx 学号xxx\n"
+                "  或者完整格式：host172.16.3.242 用户名xxx 密码xxx 路径/xxx 学号xxx"
             )
 
         return None
