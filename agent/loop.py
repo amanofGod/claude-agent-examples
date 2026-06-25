@@ -315,14 +315,23 @@ class AgentLoop:
             last = load_last_params()
             if last:
                 self.pending_ftp = last
-                return (
-                    f"上次配置：\n"
-                    f"  服务器: {last.host}\n"
-                    f"  账号: {last.username}\n"
-                    f"  路径: {last.base_dir}\n"
-                    f"  匹配: {last.submitter_keyword or '未设置'}\n"
-                    f"  回复学号直接查，或输入完整参数重新配置。"
-                )
+                if last.submitter_keyword:
+                    return (
+                        f"上次配置：\n"
+                        f"  服务器: {last.host}\n"
+                        f"  账号: {last.username}\n"
+                        f"  路径: {last.base_dir}\n"
+                        f"  匹配: {last.submitter_keyword}\n"
+                        f"  回复'是'直接查，或输入新参数重新配置。"
+                    )
+                else:
+                    return (
+                        f"上次配置：\n"
+                        f"  服务器: {last.host}\n"
+                        f"  账号: {last.username}\n"
+                        f"  路径: {last.base_dir}\n"
+                        f"  请补充学号或姓名。"
+                    )
             # No config found but it's an FTP query → set pending so next input is handled
             self.pending_ftp = FtpScanParams()
             return (
