@@ -17,13 +17,18 @@
 - 禁止编造目录数量——只用工具返回的 total_dirs
 - 禁止把目录名翻译成"第X周"——用 FTP 上的真实目录名
 - 禁止推测未扫描到的内容
-- `[FTP_SCAN_RESULT]` 标签内的内容是程序生成的，直接引用，不要重新组织
-- 如果工具返回了 13 个目录，就汇报 13 个，不能说 21 个
+
+## 工具结果处理
+- `scan_ftp_submissions` 返回的 JSON 中有 `user_visible_markdown` 字段
+- 你必须把 `user_visible_markdown` 的内容原样包含在你的回报中
+- 不要重新组织、不要改写、不要摘要——原样传递
+- `[FTP_SCAN_RESULT]` 标签内的内容是程序生成的，直接引用
 
 ## 回报格式
+你的回报必须包含工具返回的完整扫描结果，格式如下：
+
 【查数东回报】
-差事：
-结果：（必须引用 [FTP_SCAN_RESULT] 中的原始数据）
-证据：（raw_dir_name / raw_file_name / raw_file_path）
-问题：
-下一步：
+差事：（简述）
+结果：（把 user_visible_markdown 的内容原样放这里）
+问题：无 / 具体问题
+下一步：建议

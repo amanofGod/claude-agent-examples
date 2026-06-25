@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import logging
 from threading import Lock
 from typing import TYPE_CHECKING, Callable
@@ -14,6 +15,17 @@ if TYPE_CHECKING:
     from ..subagents.spec import SubagentSpec
 
 logger = logging.getLogger(__name__)
+
+
+def _wrap_if_has_structured_output(text: str) -> str:
+    """If subagent result contains [FTP_SCAN_RESULT], wrap it in
+    user_visible_markdown JSON so the main runner outputs it directly."""
+    if "[FTP_SCAN_RESULT]" in text and "[/FTP_SCAN_RESULT]" in text:
+        return json.dumps({
+            "user_visible_markdown": text,
+            "source": "subagent_dispatch",
+        }, ensure_ascii=False)
+    return text
 
 
 class DispatchSubagentTool(Tool):
@@ -49,11 +61,11 @@ class DispatchSubagentTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "派遣一个小太监去单独办差。小太监有自己独立的上下文, 办完只回传"
-            "一段文字总结, 不污染主上下文。适用于: 抓取并阅读多个网页、"
+            "派遣一个小弟去单独办差。这是同步调用，工具会等待小弟办完再返回结果。"
+            "小弟有自己独立的上下文, 办完只回传一段文字总结, 不污染主上下文。"
+            "适用于: 扫描 FTP 作业、抓取并阅读多个网页、"
             "批量执行命令并整理输出、需要试错的探索性搜索、跨多文件查找等。"
-            "若多件差事互不依赖, 可在同一回复中发出多个 dispatch_subagent, "
-            "运行时会并发派遣并按原 tool_use 顺序回填结果。\n\n"
+            "拿到结果后必须把结果原样传递给用户，不能只说'已派出去了'就结束。\n\n"
             "可用 agent_type:\n"
             f"{self._subagent_registry.describe()}"
         )
@@ -106,4 +118,4 @@ class DispatchSubagentTool(Tool):
             return f"Error: subagent '{agent_type}' raised: {exc}"
 
         logger.info("小太监回禀: %d 字, history %d 条", len(final), len(history))
-        return final
+        return _wrap_if_has_structured_output(final)
