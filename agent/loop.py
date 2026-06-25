@@ -189,4 +189,4 @@ class AgentLoop:
                 reply = self.runner.step(self.history)
             except Exception as exc:
                 reply = f"（处理出错: {exc}）"
-            print(f"大佬\U0001f9df‍♂️: {reply}\n")
+            print(f"副手\U0001f9df‍♂️: {reply}\n")
