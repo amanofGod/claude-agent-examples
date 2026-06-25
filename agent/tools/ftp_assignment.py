@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from ftplib import FTP, error_perm, all_errors
+from pathlib import Path
 from typing import Any
 
 from .base import Tool, tool_parameters
@@ -250,16 +251,16 @@ def _scan_directory(
 
     Supports two structures:
     1. Files directly in the assignment directory matching the keyword.
-    2. A student personal subdirectory (e.g. "2340231121 郭润炜") whose name
-       matches the keyword, then files inside that subdirectory.
+    2. A student personal subdirectory whose name matches the keyword.
 
-    Returns a dict with status, matched_by, and file list.
+    Returns a structured dict with raw_dir_name, raw_dir_path, matched_files, etc.
     """
     result: dict[str, Any] = {
-        "directory": dir_name,
+        "raw_dir_name": dir_name,
+        "raw_dir_path": dir_path,
         "status": "not_found",
         "matched_by": None,
-        "files": [],
+        "matched_files": [],
     }
     try:
         entries = _list_entries(ftp, ".")
@@ -273,7 +274,16 @@ def _scan_directory(
     # Strategy 1: direct file matches
     direct_files = _collect_files(ftp, entries, keyword_lower, min_size)
     if direct_files:
-        result["files"] = direct_files
+        result["matched_files"] = [
+            {
+                "raw_file_name": f["filename"],
+                "raw_file_path": f"{dir_path}/{f['filename']}",
+                "file_size": f["size"],
+                "file_size_display": _format_size(f["size"]),
+                "modify": f.get("modify", "N/A"),
+            }
+            for f in direct_files
+        ]
         result["matched_by"] = "file_name"
         if all(f["size"] is not None and f["size"] < min_size for f in direct_files):
             result["status"] = "empty_file"
@@ -289,8 +299,8 @@ def _scan_directory(
     ]
 
     if subdirs:
-        # Use the first matching subdirectory
         sub_name, _ = subdirs[0]
+        sub_path = f"{dir_path}/{sub_name}"
         try:
             ftp.cwd(sub_name)
         except error_perm:
@@ -305,7 +315,6 @@ def _scan_directory(
             result["error"] = f"无法读取子目录: {e}"
             return result
 
-        # Collect all files in the student directory (not filtering by keyword)
         sub_files = []
         for name, facts in sub_entries:
             if facts.get("type") == "dir":
@@ -314,26 +323,81 @@ def _scan_directory(
                 continue
             size = _get_file_size(ftp, name, facts)
             sub_files.append({
-                "filename": f"{sub_name}/{name}",
-                "size": size,
-                "size_display": _format_size(size),
+                "raw_file_name": name,
+                "raw_file_path": f"{sub_path}/{name}",
+                "file_size": size,
+                "file_size_display": _format_size(size),
                 "modify": facts.get("modify", "N/A"),
             })
 
         if sub_files:
-            result["files"] = sub_files
+            result["matched_files"] = sub_files
             result["matched_by"] = "directory_name"
-            if all(f["size"] is not None and f["size"] < min_size for f in sub_files):
+            if all(f["file_size"] is not None and f["file_size"] < min_size for f in sub_files):
                 result["status"] = "empty_file"
             else:
                 result["status"] = "submitted"
         else:
-            # Student directory exists but is empty
             result["status"] = "empty_dir"
             result["matched_by"] = "directory_name"
             result["error"] = f"学生目录 {sub_name} 存在但无文件"
 
     return result
+
+
+def format_ftp_scan_result(scan_data: dict) -> str:
+    """Format structured scan result into human-readable markdown.
+
+    All directory names and file names come directly from raw_dir_name / raw_file_name.
+    No translation, no fabrication.
+    """
+    lines = []
+    scan_path = scan_data.get("searched_base_dir", "?")
+    keyword = scan_data.get("submitter_keyword", "?")
+    dirs = scan_data.get("results", [])
+    total = len(dirs)
+
+    lines.append(f"[FTP_SCAN_RESULT]")
+    lines.append(f"scan_path: {scan_path}")
+    lines.append(f"keyword: {keyword}")
+    lines.append(f"total_dirs: {total}")
+    lines.append("")
+
+    for i, d in enumerate(dirs, 1):
+        raw_name = d.get("raw_dir_name", "?")
+        raw_path = d.get("raw_dir_path", "?")
+        status = d.get("status", "unknown")
+        matched_by = d.get("matched_by") or "-"
+        files = d.get("matched_files", [])
+
+        lines.append(f"DIR {i}/{total}: {raw_name}")
+        lines.append(f"  path: {raw_path}")
+        lines.append(f"  status: {status}")
+        lines.append(f"  matched_by: {matched_by}")
+
+        if d.get("error"):
+            lines.append(f"  error: {d['error']}")
+
+        if files:
+            lines.append(f"  files ({len(files)}):")
+            for f in files:
+                fname = f.get("raw_file_name", "?")
+                fpath = f.get("raw_file_path", "?")
+                fsize = f.get("file_size_display", "?")
+                lines.append(f"    - {fname} | {fsize} | {fpath}")
+        else:
+            lines.append(f"  files: (none)")
+        lines.append("")
+
+    # Summary
+    submitted = sum(1 for d in dirs if d.get("status") == "submitted")
+    empty = sum(1 for d in dirs if d.get("status") in ("empty_file", "empty_dir"))
+    not_found = sum(1 for d in dirs if d.get("status") == "not_found")
+    errors = sum(1 for d in dirs if d.get("status") == "error")
+    lines.append(f"SUMMARY: submitted={submitted}, empty={empty}, not_found={not_found}, error={errors}")
+    lines.append(f"[/FTP_SCAN_RESULT]")
+
+    return "\n".join(lines)
 
 
 @tool_parameters(tool_parameters_schema(
@@ -342,9 +406,13 @@ def _scan_directory(
     ),
     course=StringSchema(
         "课程名称或别名，从已保存的课程配置中读取 FTP 连接信息。"
-        "提供后将忽略 base_dir 参数，使用课程配置中的路径和账号。",
+        "提供后将忽略 host/username/password/base_dir 参数。",
         nullable=True,
     ),
+    host=StringSchema("FTP 主机（默认读 .env）", nullable=True),
+    username=StringSchema("FTP 用户名（默认读 .env）", nullable=True),
+    password=StringSchema("FTP 密码（默认读 .env）", nullable=True),
+    encoding=StringSchema("FTP 编码（默认读 .env）", nullable=True),
     base_dir=StringSchema(
         "FTP 上的班级根目录（未指定 course 时使用，或覆盖课程配置的路径）",
         nullable=True,
@@ -359,6 +427,10 @@ def _scan_directory(
     ),
     min_size_bytes=IntegerSchema(
         "文件最小字节数，低于此值视为空文件（默认 1）", minimum=0, nullable=True,
+    ),
+    debug=BooleanSchema(
+        "调试模式，保存原始扫描结果到 data/debug/ftp_scan_raw.json（默认 false）",
+        nullable=True,
     ),
 ))
 class ScanFtpSubmissionsTool(Tool):
@@ -378,16 +450,21 @@ class ScanFtpSubmissionsTool(Tool):
         self,
         submitter_keyword: str,
         course: str | None = None,
+        host: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        encoding: str | None = None,
         base_dir: str | None = None,
         expected_assignments: str | None = None,
         max_depth: int | None = None,
         min_size_bytes: int | None = None,
+        debug: bool | None = None,
         **kwargs: Any,
     ) -> str:
         if not submitter_keyword.strip():
             return "Error: submitter_keyword 不能为空"
 
-        # Resolve config: course profile > env vars
+        # Resolve config: explicit params > course profile > env vars
         cfg = None
         course_info = ""
         resolved_expected: list[str] = []
@@ -418,11 +495,22 @@ class ScanFtpSubmissionsTool(Tool):
             expected_list = resolved_expected
 
         if cfg is None:
-            cfg = _get_ftp_config()
-            if not cfg["host"]:
-                return "Error: FTP_HOST 环境变量未设置，或使用 course 参数指定课程配置"
-            if not cfg["user"]:
-                return "Error: FTP_USER 环境变量未设置，或使用 course 参数指定课程配置"
+            # Try explicit params first
+            if host and username and password:
+                cfg = {
+                    "host": host,
+                    "port": int(os.environ.get("FTP_PORT", "21")),
+                    "user": username,
+                    "password": password,
+                    "encoding": encoding or os.environ.get("FTP_ENCODING", "utf-8"),
+                    "timeout": int(os.environ.get("FTP_TIMEOUT", "30")),
+                }
+            else:
+                cfg = _get_ftp_config()
+            if not cfg.get("host"):
+                return "Error: FTP_HOST 环境变量未设置，或使用 host 参数指定"
+            if not cfg.get("user"):
+                return "Error: FTP_USER 环境变量未设置，或使用 username 参数指定"
 
         search_base = base_dir or cfg.get("base_path") or cfg.get("base_dir", "/")
         depth = max_depth if max_depth is not None else 3
@@ -490,91 +578,45 @@ class ScanFtpSubmissionsTool(Tool):
 
         ftp.close()
 
-        # Build summary
-        submitted = [r for r in results if r["status"] == "submitted"]
-        empty = [r for r in results if r["status"] in ("empty_file", "empty_dir")]
-        not_found = [r for r in results if r["status"] == "not_found"]
-        errors = [r for r in results if r["status"] == "error"]
+        # Build structured scan data
+        scan_data = {
+            "searched_base_dir": search_base,
+            "submitter_keyword": submitter_keyword,
+            "results": results,
+        }
 
-        lines = [
-            f"FTP 作业提交扫描报告",
-        ]
-        if course_info:
-            lines.append(course_info)
-        lines.extend([
-            f"关键词: {submitter_keyword}",
-            f"扫描路径: {search_base}",
-            f"扫描目录数: {len(results)}",
-            "",
-            f"── 汇总 ──",
-            f"已提交: {len(submitted)}",
-            f"异常/空: {len(empty)}",
-            f"未提交: {len(not_found)}",
-            f"读取失败: {len(errors)}",
-            "",
-        ])
+        # Debug: save raw scan data
+        do_debug = debug if debug is not None else False
+        if do_debug:
+            debug_dir = Path("data/debug")
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            debug_path = debug_dir / "ftp_scan_raw.json"
+            debug_path.write_text(
+                json.dumps(scan_data, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
 
-        # Detail: submitted
-        if submitted:
-            lines.append("── 已提交 ──")
-            for r in submitted:
-                for f in r["files"]:
-                    matched = r.get("matched_by", "")
-                    lines.append(
-                        f"  ✓ {r['directory']}/{f['filename']}"
-                        f"  ({f['size_display']}, 修改: {f['modify']}"
-                        f"{', 匹配: ' + matched if matched else ''})"
-                    )
-            lines.append("")
-
-        # Detail: empty / abnormal
-        if empty:
-            lines.append("── 异常/空提交（需要确认）──")
-            for r in empty:
-                if r["files"]:
-                    for f in r["files"]:
-                        lines.append(
-                            f"  ⚠ {r['directory']}/{f['filename']}  ({f['size_display']})"
-                        )
-                else:
-                    lines.append(f"  ⚠ {r['directory']}: {r.get('error', '目录为空')}")
-            lines.append("")
-
-        # Detail: not found
-        if not_found:
-            lines.append("── 未提交 ──")
-            for r in not_found:
-                lines.append(f"  ✗ {r['directory']}")
-            lines.append("")
-
-        # Detail: errors
-        if errors:
-            lines.append("── 读取失败 ──")
-            for r in errors:
-                lines.append(f"  ! {r['directory']}: {r.get('error', '未知错误')}")
-            lines.append("")
+        # Format output using programmatic formatter (no LLM fabrication)
+        output = format_ftp_scan_result(scan_data)
 
         # Completeness check
         if expected_list:
             from ..ftp_profiles import check_completeness
             comp = check_completeness(results, expected_list, [submitter_keyword])
-            lines.append("── 交齐检查 ──")
-            lines.append(f"预期作业: {comp['total_expected']} 项")
-            lines.append(f"已交: {comp['submitted_count']} 项")
-            lines.append(f"缺失: {comp['missing_count']} 项")
+            output += "\n\n── 交齐检查 ──\n"
+            output += f"预期作业: {comp['total_expected']} 项\n"
+            output += f"已交: {comp['submitted_count']} 项\n"
+            output += f"缺失: {comp['missing_count']} 项\n"
             if comp["missing_items"]:
-                lines.append(f"缺失清单: {', '.join(comp['missing_items'])}")
+                output += f"缺失清单: {', '.join(comp['missing_items'])}\n"
             if comp["extra_items"]:
-                lines.append(f"额外提交: {', '.join(comp['extra_items'])}")
+                output += f"额外提交: {', '.join(comp['extra_items'])}\n"
             if comp["missing_count"] == 0:
-                lines.append("结论: ✓ 全部交齐")
+                output += "结论: ✓ 全部交齐\n"
             else:
-                lines.append(f"结论: ✗ 还差 {comp['missing_count']} 项")
-            lines.append("")
-        else:
-            lines.append("── 交齐检查 ──")
-            lines.append("未设置预期作业清单，无法判断是否交齐。")
-            lines.append("请提供 expected_assignments 或在课程配置中设置。")
-            lines.append("")
+                output += f"结论: ✗ 还差 {comp['missing_count']} 项\n"
 
-        return "\n".join(lines)
+        if do_debug:
+            output += f"\n(debug: 原始数据已保存到 {debug_path})"
+
+        return output

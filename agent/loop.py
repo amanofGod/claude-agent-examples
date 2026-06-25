@@ -158,16 +158,48 @@ class AgentLoop:
         ))
 
     def _run_startup_compaction(self) -> None:
-        """Compact unarchived history on startup if needed."""
-        unarchived = self.memory.load_unarchived_history()
-        if len(unarchived) >= 2:
-            logger.info("Startup: found %d unarchived turns, compacting...", len(unarchived))
-            try:
-                self.compactor.compact_startup(unarchived)
-            except Exception as exc:
-                logger.warning("startup compaction failed: %s", exc)
+        """No-op: startup compaction removed for fast boot. Use /compact."""
+        pass
+
+    def _repair_history(self, history: list) -> int:
+        """Repair broken assistant messages in history (no LLM call)."""
+        from .llm_adapter import TextBlock
+        fixed = 0
+        for msg in history:
+            if msg.get("role") != "assistant":
+                continue
+            content = msg.get("content")
+            # Case 1: content is empty string
+            if content == "":
+                msg["content"] = [TextBlock(text="(工具调用完成)")]
+                fixed += 1
+            # Case 2: content is empty list
+            elif isinstance(content, list) and len(content) == 0:
+                msg["content"] = [TextBlock(text="(工具调用完成)")]
+                fixed += 1
+            # Case 3: content is list with only empty text blocks
+            elif isinstance(content, list):
+                has_meaningful = any(
+                    getattr(b, "type", None) == "tool_use"
+                    or (getattr(b, "type", None) == "text" and getattr(b, "text", "").strip())
+                    for b in content
+                )
+                if not has_meaningful:
+                    msg["content"] = [TextBlock(text="(工具调用完成)")]
+                    fixed += 1
+        return fixed
 
     def run(self) -> None:
+        # Lightweight startup history repair (no LLM)
+        unarchived = self.memory.load_unarchived_history()
+        if unarchived:
+            fixed = self._repair_history(unarchived)
+            if fixed > 0:
+                logger.info("Startup: repaired %d broken history entries", fixed)
+            uncount = len(unarchived)
+            if uncount > 0:
+                logger.info("Startup: %d unarchived turns (use /compact to archive)", uncount)
+
         while True:
             try:
                 user_input = input("You > ")
@@ -175,6 +207,7 @@ class AgentLoop:
                 print("\n再见！")
                 break
             command = user_input.strip()
+
             if command == "/team":
                 print(self.team.list_all())
                 print()
@@ -183,6 +216,28 @@ class AgentLoop:
                 print(json.dumps(self.team_bus.read_inbox("lead"), ensure_ascii=False, indent=2))
                 print()
                 continue
+            if command == "/history":
+                unarchived = self.memory.load_unarchived_history()
+                print(f"未归档轮次: {len(unarchived)}")
+                if len(unarchived) > 10:
+                    print("建议输入 /compact 压缩历史")
+                print()
+                continue
+            if command == "/compact":
+                print("正在压缩历史...")
+                try:
+                    self.history[:] = self.compactor.compact(self.history)
+                    print("压缩完成")
+                except Exception as exc:
+                    print(f"压缩失败: {exc}")
+                print()
+                continue
+            if command == "/repair-history":
+                fixed = self._repair_history(self.history)
+                print(f"已修复 {fixed} 条损坏的 history 条目")
+                print()
+                continue
+
             self.history.append({"role": "user", "content": user_input})
             self.memory.append_history("user", user_input)
             try:

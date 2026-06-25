@@ -60,7 +60,19 @@ class AgentRunner:
                 return f"（LLM 调用失败: {exc}）"
             if self.token_tracker:
                 self.token_tracker.record(self.model, message.usage)
-            history.append({"role": "assistant", "content": message.content})
+
+            # Sanitize content before appending to history:
+            # 1. Filter out empty text blocks
+            # 2. If nothing remains, add a fallback
+            sanitized = [
+                b for b in message.content
+                if not (getattr(b, "type", None) == "text"
+                        and not getattr(b, "text", "").strip())
+            ]
+            if not sanitized:
+                from .llm_adapter import TextBlock
+                sanitized = [TextBlock(text="(工具调用完成)")]
+            history.append({"role": "assistant", "content": sanitized})
 
             if message.stop_reason != "tool_use":
                 reply = next(

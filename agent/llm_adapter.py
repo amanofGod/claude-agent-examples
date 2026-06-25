@@ -146,6 +146,9 @@ def _convert_history(history: list, system: str | None = None) -> list[dict]:
                     assistant_msg["content"] = None
                 if tool_calls:
                     assistant_msg["tool_calls"] = tool_calls
+                # Safety net: if neither content nor tool_calls, give default
+                if not assistant_msg.get("content") and not assistant_msg.get("tool_calls"):
+                    assistant_msg["content"] = "(工具调用完成)"
                 messages.append(assistant_msg)
             else:
                 messages.append({"role": "assistant", "content": str(content)})

@@ -176,8 +176,8 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭")
 
-        assert "已提交: 1" in result
-        assert "未提交: 1" in result
+        assert "submitted=1" in result
+        assert "not_found=1" in result
         assert "lab01" in result
         assert "lab02" in result
         assert "小郭_lab01.zip" in result
@@ -199,8 +199,8 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭", min_size_bytes=1)
 
-        assert "异常/空: 1" in result
-        assert "空文件" in result
+        assert "empty=1" in result
+        assert "empty_file" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -217,7 +217,7 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭")
 
-        assert "已提交: 1" in result
+        assert "submitted=1" in result
         assert "实验1" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -235,7 +235,7 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜")
 
-        assert "已提交: 1" in result
+        assert "submitted=1" in result
         assert "郭润炜_作业1.zip" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -297,8 +297,8 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
 
-        assert "读取失败: 1" in result
-        assert "已提交: 1" in result
+        assert "error=1" in result
+        assert "submitted=1" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -367,7 +367,7 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="student", min_size_bytes=0)
 
         assert "大小未知" in result
-        assert "已提交: 1" in result
+        assert "submitted=1" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -398,8 +398,8 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜", min_size_bytes=1)
 
-        assert "已提交: 2" in result
-        assert "未提交: 0" in result
+        assert "submitted=2" in result
+        assert "not_found=0" in result
         assert "2340231121 郭润炜/实验报告.docx" in result
         assert "directory_name" in result
 
@@ -423,7 +423,7 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜")
 
-        assert "异常" in result
+        assert "empty" in result
         assert "无文件" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -446,7 +446,7 @@ class TestScanFtpSubmissionsTool:
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="2340231121", min_size_bytes=1)
 
-        assert "已提交: 1" in result
+        assert "submitted=1" in result
         assert "2340231121 郭润炜" in result
 
 

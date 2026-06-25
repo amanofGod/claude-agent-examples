@@ -135,10 +135,11 @@ def check_completeness(
         }
     """
     # Build set of directory names that have submissions
+    # Support both old "directory" and new "raw_dir_name" field names
     submitted_dirs: set[str] = set()
     for r in scan_results:
         if r.get("status") == "submitted":
-            submitted_dirs.add(r["directory"])
+            submitted_dirs.add(r.get("raw_dir_name") or r.get("directory", ""))
 
     # Match expected assignments against submitted directories
     submitted_items = []
