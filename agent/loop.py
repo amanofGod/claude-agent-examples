@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from .llm_adapter import CompatClient, create_client
 from .ftp_profiles import FtpProfileManager
+from .fast_path import parse_ftp_request, fill_student_keyword, is_cancel_command, is_ftp_scan_request, PendingFtpTask
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -73,6 +74,7 @@ class AgentLoop:
             compactor=self.compactor,
         )
         self.history: list = []
+        self.pending_ftp_task: PendingFtpTask | None = None
 
     def _setup_tools(self) -> ToolRegistry:
         """Register built-in tools and return the registry."""
@@ -208,6 +210,7 @@ class AgentLoop:
                 break
             command = user_input.strip()
 
+            # ── Slash commands ─────────────────────────────────
             if command == "/team":
                 print(self.team.list_all())
                 print()
@@ -238,10 +241,120 @@ class AgentLoop:
                 print()
                 continue
 
+            # ── Fast path: FTP assignment scan ─────────────────
+            fast_path_result = self._try_fast_path(user_input)
+            if fast_path_result is not None:
+                print(fast_path_result)
+                print()
+                continue
+
+            # ── Normal LLM path ────────────────────────────────
+            # Don't save user input to history if it contains FTP credentials
             self.history.append({"role": "user", "content": user_input})
             self.memory.append_history("user", user_input)
             try:
                 reply = self.runner.step(self.history)
             except Exception as exc:
-                reply = f"（处理出错: {exc}）"
+                error_msg = str(exc)
+                # LLM timeout: don't pollute history with failure
+                if "timed out" in error_msg.lower() or "timeout" in error_msg.lower():
+                    # Remove the broken assistant message if any
+                    if self.history and self.history[-1].get("role") == "assistant":
+                        self.history.pop()
+                    reply = (
+                        "大佬，刚才模型请求超时了。"
+                        "你这句如果是查 FTP 作业，可以直接把 host、账号、路径、学号一起发我，我走本地快车道查。"
+                    )
+                else:
+                    reply = f"（处理出错: {exc}）"
             print(f"副手\U0001f9df‍♂️: {reply}\n")
+
+    def _try_fast_path(self, user_input: str) -> str | None:
+        """Try to handle user input via fast path (no LLM).
+
+        Returns response string if fast path handled it, None otherwise.
+        """
+        command = user_input.strip()
+
+        # Cancel pending task
+        if self.pending_ftp_task and is_cancel_command(command):
+            self.pending_ftp_task = None
+            return "副手\U0001f9df‍♂️: 好的大佬，FTP 查询已取消。"
+
+        # Pending task: user provides student ID/name
+        if self.pending_ftp_task and not self.pending_ftp_task.submitter_keyword:
+            from .fast_path import _is_student_id_input
+            if _is_student_id_input(command):
+                self.pending_ftp_task.submitter_keyword = command.strip()
+                return self._execute_ftp_scan(self.pending_ftp_task)
+
+        # New FTP request detection
+        ftp_task = parse_ftp_request(command)
+        if ftp_task is None:
+            return None
+
+        # Fill in missing password if "用户名密码都是 X"
+        if ftp_task.username and not ftp_task.password:
+            ftp_task.password = ftp_task.username
+        if ftp_task.password and not ftp_task.username:
+            ftp_task.username = ftp_task.password
+
+        # Check if complete
+        if ftp_task.is_complete():
+            return self._execute_ftp_scan(ftp_task)
+
+        # Incomplete: ask for missing fields
+        self.pending_ftp_task = ftp_task
+        missing = ftp_task.missing_fields()
+        debug_info = ftp_task.to_debug_dict()
+        logger.info("FTP fast path: parsed params %s, missing: %s", debug_info, missing)
+
+        return (
+            f"副手\U0001f9df‍♂️: 好的大佬，FTP 信息收到。\n"
+            f"  服务器: {ftp_task.host or '未识别'}\n"
+            f"  账号: {ftp_task.username or '未识别'}\n"
+            f"  路径: {ftp_task.base_dir or '未识别'}\n"
+            f"  还差: {', '.join(missing)}\n"
+            f"  请补充一下，或者输入'取消'放弃。"
+        )
+
+    def _execute_ftp_scan(self, task: PendingFtpTask) -> str:
+        """Execute FTP scan directly via tool, bypass LLM."""
+        tool = self.registry.get("scan_ftp_submissions")
+        if tool is None:
+            self.pending_ftp_task = None
+            return "副手\U0001f9df‍♂️: 工具不可用，scan_ftp_submissions 未注册。"
+
+        print("副手\U0001f9df‍♂️: 好的大佬，我安排查数东去扫 FTP 作业。")
+        print("查数东: 老大等我一下，我马上回来。")
+
+        try:
+            result = tool.execute(
+                host=task.host,
+                username=task.username,
+                password=task.password,
+                encoding=task.encoding,
+                base_dir=task.base_dir,
+                submitter_keyword=task.submitter_keyword,
+                debug=True,
+                recursive=True,
+                max_depth=4,
+            )
+        except Exception as exc:
+            self.pending_ftp_task = None
+            return f"查数东: 老大，这单有点棘手: {exc}"
+
+        self.pending_ftp_task = None
+
+        # Parse tool result and output user_visible_markdown directly
+        try:
+            data = json.loads(result)
+            if isinstance(data, dict) and data.get("user_visible_markdown"):
+                print("查数东: 老大，我回来了，结果如下：")
+                return data["user_visible_markdown"]
+        except (json.JSONDecodeError, TypeError):
+            pass
+
+        # Fallback: return raw result
+        print("查数东: 老大，我回来了，结果如下：")
+        return result
