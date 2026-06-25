@@ -12,7 +12,8 @@ from .ftp_profiles import FtpProfileManager
 from .fast_path import (
     parse_ftp_request, fill_student_keyword, is_cancel_command, is_ftp_scan_request,
     PendingFtpTask, is_short_ftp_query, is_confirm_command,
-    save_ftp_profile, load_ftp_profile, resolve_password, get_password_display,
+    save_ftp_profile, load_ftp_profile, list_ftp_profiles, delete_ftp_profile,
+    resolve_password, get_password_display,
 )
 
 from .compactor import Compactor
@@ -295,6 +296,43 @@ class AgentLoop:
                 self.pending_ftp_task = None
                 return "副手\U0001f9df‍♂️: 好的大佬，不查了。要查的时候把 host、路径、学号发我就行。"
 
+        # Choose profile: user picks from multiple profiles
+        if self.pending_ftp_task and self.pending_ftp_task.get("type") == "choose_profile":
+            profiles = self.pending_ftp_task.get("profiles", [])
+            # Try number input
+            try:
+                idx = int(command.strip()) - 1
+                if 0 <= idx < len(profiles):
+                    profile = profiles[idx]
+                    self.pending_ftp_task = {"type": "confirm_profile", "profile": profile}
+                    pwd_display = get_password_display(profile)
+                    return (
+                        f"副手\U0001f9df‍♂️: 好的，选 {profile.get('profile_name', '?')}。\n"
+                        f"\n"
+                        f"  FTP：{profile.get('host', '?')}\n"
+                        f"  账号：{profile.get('username', '?')}\n"
+                        f"  路径：{profile.get('base_dir', '?')}\n"
+                        f"  匹配：{profile.get('last_submitter_keyword', '?')}\n"
+                        f"  密码：{pwd_display}\n"
+                        f"\n"
+                        f"  回复'是'我就直接查。"
+                    )
+            except ValueError:
+                pass
+            # Try keyword match
+            for p in profiles:
+                if command.lower() in p.get("profile_name", "").lower():
+                    self.pending_ftp_task = {"type": "confirm_profile", "profile": p}
+                    pwd_display = get_password_display(p)
+                    return (
+                        f"副手\U0001f9df‍♂️: 好的，选 {p.get('profile_name', '?')}。\n"
+                        f"  密码：{pwd_display}\n"
+                        f"  回复'是'我就直接查。"
+                    )
+            if is_cancel_command(command):
+                self.pending_ftp_task = None
+                return "副手\U0001f9df‍♂️: 好的大佬，不查了。"
+
         # Pending task: user provides student ID/name
         if self.pending_ftp_task and isinstance(self.pending_ftp_task, PendingFtpTask):
             if not self.pending_ftp_task.submitter_keyword:
@@ -328,10 +366,18 @@ class AgentLoop:
                 f"  请补充一下，或者输入'取消'放弃。"
             )
 
-        # Short FTP query without explicit params → check saved profile
+        # Short FTP query without explicit params → check saved profiles
         if is_short_ftp_query(command):
-            profile = load_ftp_profile()
-            if profile:
+            profiles = list_ftp_profiles()
+            if not profiles:
+                return (
+                    f"副手\U0001f9df‍♂️: 大佬，没有找到上次的 FTP 配置。\n"
+                    f"  请把 host、账号、路径、学号一起发我，比如：\n"
+                    f"  '查作业 host172.16.3.242 用户名xxx 密码xxx 路径/xxx 学号xxx'"
+                )
+
+            if len(profiles) == 1:
+                profile = profiles[0]
                 self.pending_ftp_task = {"type": "confirm_profile", "profile": profile}
                 pwd_display = get_password_display(profile)
                 return (
@@ -347,11 +393,13 @@ class AgentLoop:
                     f"  回复'是'我就直接查；要换配置就把新的 host/路径/学号发我。"
                 )
             else:
-                return (
-                    f"副手\U0001f9df‍♂️: 大佬，没有找到上次的 FTP 配置。\n"
-                    f"  请把 host、账号、路径、学号一起发我，比如：\n"
-                    f"  '查作业 host172.16.3.242 用户名xxx 密码xxx 路径/xxx 学号xxx'"
-                )
+                # Multiple profiles: list them for user to choose
+                self.pending_ftp_task = {"type": "choose_profile", "profiles": profiles}
+                lines = ["副手\U0001f9df‍♂️: 大佬，找到多个 FTP 配置，你要查哪个？\n"]
+                for i, p in enumerate(profiles, 1):
+                    lines.append(f"  {i}. {p.get('profile_name', '?')} ({p.get('host', '?')})")
+                lines.append(f"\n  回复编号或课程名就行。")
+                return "\n".join(lines)
 
         return None
 

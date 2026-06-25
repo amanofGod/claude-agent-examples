@@ -234,9 +234,46 @@ def is_cancel_command(text: str) -> bool:
     return text in _CANCEL_KEYWORDS
 
 
-# ── Profile management ────────────────────────────────────────────
+# ── Profile management (multi-profile) ─────────────────────────────
 
-_PROFILE_PATH = Path.home() / ".config" / "claude-agent" / "ftp_last_profile.json"
+import os as _os
+
+
+def _get_profile_path() -> Path:
+    """Get profile file path. Overridable via AGENT_FTP_PROFILE_PATH env var."""
+    custom = _os.environ.get("AGENT_FTP_PROFILE_PATH", "")
+    if custom:
+        return Path(custom)
+    return Path.home() / ".config" / "claude-agent" / "ftp_profiles.json"
+
+
+def _load_profiles_db() -> dict:
+    """Load the multi-profile database."""
+    path = _get_profile_path()
+    if not path.exists():
+        return {"version": 1, "last_used_profile": "", "profiles": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "profiles" in data:
+            return data
+    except (json.JSONDecodeError, OSError):
+        pass
+    return {"version": 1, "last_used_profile": "", "profiles": []}
+
+
+def _save_profiles_db(db: dict) -> None:
+    """Save the multi-profile database."""
+    path = _get_profile_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(db, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _derive_profile_name(base_dir: str) -> str:
+    """Derive a short profile name from base_dir path."""
+    parts = [p for p in base_dir.strip("/").split("/") if p]
+    if len(parts) >= 2:
+        return f"{parts[-2]}_{parts[-1]}"
+    return parts[-1] if parts else "default"
 
 
 def save_ftp_profile(
@@ -249,78 +286,126 @@ def save_ftp_profile(
     summary: dict | None = None,
     password_rule: str | None = None,
 ) -> None:
-    """Save last successful FTP scan config (no plaintext password).
+    """Save or update an FTP profile (no plaintext password).
 
-    Args:
-        password_rule: If "same_as_username", password = username.
-                      If None, password must be provided each time.
+    If profile_name already exists, update it. Otherwise append.
     """
+    from datetime import datetime
+
+    profile_name = _derive_profile_name(base_dir)
+    db = _load_profiles_db()
+
+    # Find existing profile by name
+    existing_idx = None
+    for i, p in enumerate(db["profiles"]):
+        if p.get("profile_name") == profile_name:
+            existing_idx = i
+            break
+
     profile = {
         "type": "ftp_assignment_profile",
-        "profile_name": _derive_profile_name(base_dir),
+        "profile_name": profile_name,
         "host": host,
         "port": port,
         "username": username,
         "base_dir": base_dir,
         "encoding": encoding,
         "last_submitter_keyword": submitter_keyword,
-        "last_success_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+        "last_success_at": datetime.now().isoformat(timespec="seconds"),
     }
     if password_rule:
         profile["password_rule"] = password_rule
     if summary:
         profile["last_summary"] = summary
 
-    _PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    _PROFILE_PATH.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
-    logger.info("Saved FTP profile: %s", profile["profile_name"])
+    if existing_idx is not None:
+        db["profiles"][existing_idx] = profile
+    else:
+        db["profiles"].append(profile)
+
+    db["last_used_profile"] = profile_name
+    _save_profiles_db(db)
+    logger.info("Saved FTP profile: %s", profile_name)
 
 
-def load_ftp_profile() -> dict | None:
-    """Load last successful FTP scan config."""
-    if not _PROFILE_PATH.exists():
+def load_ftp_profile(name: str | None = None) -> dict | None:
+    """Load a profile by name, or the last used one."""
+    db = _load_profiles_db()
+    profiles = db.get("profiles", [])
+    if not profiles:
         return None
-    try:
-        data = json.loads(_PROFILE_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("type") == "ftp_assignment_profile":
-            return data
-    except (json.JSONDecodeError, OSError):
-        pass
-    return None
+
+    if name:
+        # Find by exact name or substring
+        for p in profiles:
+            if p.get("profile_name") == name:
+                return p
+        for p in profiles:
+            if name.lower() in p.get("profile_name", "").lower():
+                return p
+        return None
+
+    # Load last_used_profile
+    last = db.get("last_used_profile", "")
+    if last:
+        for p in profiles:
+            if p.get("profile_name") == last:
+                return p
+
+    # Fallback to first profile
+    return profiles[0] if profiles else None
 
 
-def _derive_profile_name(base_dir: str) -> str:
-    """Derive a short profile name from base_dir path."""
-    parts = [p for p in base_dir.strip("/").split("/") if p]
-    if len(parts) >= 2:
-        return f"{parts[-2]}_{parts[-1]}"
-    return parts[-1] if parts else "default"
+def list_ftp_profiles() -> list[dict]:
+    """List all saved profiles."""
+    db = _load_profiles_db()
+    return db.get("profiles", [])
+
+
+def delete_ftp_profile(name: str) -> str:
+    """Delete a profile by name."""
+    db = _load_profiles_db()
+    before = len(db["profiles"])
+    db["profiles"] = [p for p in db["profiles"] if p.get("profile_name") != name]
+    if len(db["profiles"]) == before:
+        return f"Error: profile '{name}' not found"
+    if db.get("last_used_profile") == name:
+        db["last_used_profile"] = ""
+    _save_profiles_db(db)
+    return f"Deleted profile '{name}'"
 
 
 def resolve_password(profile: dict) -> tuple[str, str]:
     """Resolve password for a profile. Returns (password, status).
 
-    Status: "ready" / "rule_same_as_username" / "env" / "missing"
+    Priority:
+    1. password_rule == "same_as_username"
+    2. Profile-specific env: FTP_PASSWORD_{USERNAME}
+    3. Generic env: FTP_PASSWORD (only if host/username match)
+    4. Missing
     """
-    import os
-
-    # 1. password_rule == "same_as_username"
+    # 1. password_rule
     if profile.get("password_rule") == "same_as_username":
         return profile.get("username", ""), "rule_same_as_username"
 
-    # 2. Check .env FTP_PASSWORD
-    pwd = os.environ.get("FTP_PASSWORD", "")
-    if pwd:
-        return pwd, "env"
-
-    # 3. Check profile-specific env var
     username = profile.get("username", "")
-    if username:
-        pwd = os.environ.get(f"FTP_PASSWORD_{username.upper()}", "")
-        if pwd:
-            return pwd, "env"
+    host = profile.get("host", "")
 
-    # 4. No password available
+    # 2. Profile-specific env
+    if username:
+        pwd = _os.environ.get(f"FTP_PASSWORD_{username.upper()}", "")
+        if pwd:
+            return pwd, "env_specific"
+
+    # 3. Generic FTP_PASSWORD — only if we can confirm it belongs to this profile
+    # Don't blindly use it for any profile
+    pwd = _os.environ.get("FTP_PASSWORD", "")
+    if pwd and username:
+        # If FTP_USER matches this profile's username, safe to use
+        env_user = _os.environ.get("FTP_USER", "")
+        if env_user == username:
+            return pwd, "env_generic"
+
     return "", "missing"
 
 
@@ -329,7 +414,9 @@ def get_password_display(profile: dict) -> str:
     _, status = resolve_password(profile)
     if status == "rule_same_as_username":
         return "按规则使用账号同密码"
-    if status == "env":
+    if status == "env_specific":
+        return "已从环境变量读取"
+    if status == "env_generic":
         return "已从 .env 配置读取"
     return "未保存，需要你补充"
 
