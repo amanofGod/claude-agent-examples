@@ -396,59 +396,146 @@ def _scan_directory(
     return result
 
 
-def format_ftp_scan_result(scan_data: dict) -> str:
-    """Format structured scan result into human-readable markdown.
+def _format_file_size(size_bytes: int | None) -> str:
+    """Format file size from bytes to human-readable (B / KB / MB)."""
+    if size_bytes is None:
+        return "?"
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.0f} KB"
+    return f"{size_bytes / (1024 * 1024):.2f} MB"
 
-    All directory names and file names come directly from raw_dir_name / raw_file_name.
-    No translation, no fabrication.
+
+def _natural_sort_key(name: str):
+    """Sort key for natural ordering: 3, 4, 5.1, 5.2, 7.1, 7.2, 8, 9, 10, 11."""
+    import re
+    parts = re.split(r'(\d+)', name)
+    return [int(p) if p.isdigit() else p for p in parts]
+
+
+_MATCHED_BY_LABELS = {
+    "file_name": "文件名匹配",
+    "directory_name": "目录名匹配",
+    "nested_directory": "嵌套目录匹配",
+}
+
+
+def format_ftp_scan_result(scan_data: dict) -> str:
+    """Format scan result into user-friendly markdown.
+
+    - No [FTP_SCAN_RESULT] tags visible to user
+    - No full FTP paths (only filenames)
+    - Natural-sorted directories
+    - Human-readable file sizes
+    - Multi-file directory detail section
     """
-    lines = []
     scan_path = scan_data.get("searched_base_dir", "?")
     keyword = scan_data.get("submitter_keyword", "?")
     dirs = scan_data.get("results", [])
-    total = len(dirs)
 
-    lines.append(f"[FTP_SCAN_RESULT]")
-    lines.append(f"scan_path: {scan_path}")
-    lines.append(f"keyword: {keyword}")
-    lines.append(f"total_dirs: {total}")
-    lines.append("")
+    # Natural sort
+    dirs_sorted = sorted(dirs, key=lambda d: _natural_sort_key(d.get("raw_dir_name", "")))
 
-    for i, d in enumerate(dirs, 1):
-        raw_name = d.get("raw_dir_name", "?")
-        raw_path = d.get("raw_dir_path", "?")
-        status = d.get("status", "unknown")
-        matched_by = d.get("matched_by") or "-"
-        files = d.get("matched_files", [])
+    # Stats
+    submitted = [d for d in dirs_sorted if d.get("status") == "submitted"]
+    empty = [d for d in dirs_sorted if d.get("status") in ("empty_file", "empty_dir")]
+    not_found = [d for d in dirs_sorted if d.get("status") == "not_found"]
+    errors = [d for d in dirs_sorted if d.get("status") == "error"]
+    total_files = sum(len(d.get("matched_files", [])) for d in dirs_sorted)
 
-        lines.append(f"DIR {i}/{total}: {raw_name}")
-        lines.append(f"  path: {raw_path}")
-        lines.append(f"  status: {status}")
-        lines.append(f"  matched_by: {matched_by}")
-
-        if d.get("error"):
-            lines.append(f"  error: {d['error']}")
-        if d.get("scanned_nested_dirs"):
-            lines.append(f"  nested_dirs_scanned: {', '.join(d['scanned_nested_dirs'])}")
-
-        if files:
-            lines.append(f"  files ({len(files)}):")
-            for f in files:
-                fname = f.get("raw_file_name", "?")
-                fpath = f.get("raw_file_path", "?")
-                fsize = f.get("file_size_display", "?")
-                lines.append(f"    - {fname} | {fsize} | {fpath}")
-        else:
-            lines.append(f"  files: (none)")
-        lines.append("")
+    # Build header
+    lines = [
+        "【查数东回报】",
+        "",
+        f"差事：扫描 FTP 作业提交情况",
+        f"扫描路径：{scan_path}",
+        f"匹配关键词：{keyword}",
+        "",
+    ]
 
     # Summary
-    submitted = sum(1 for d in dirs if d.get("status") == "submitted")
-    empty = sum(1 for d in dirs if d.get("status") in ("empty_file", "empty_dir"))
-    not_found = sum(1 for d in dirs if d.get("status") == "not_found")
-    errors = sum(1 for d in dirs if d.get("status") == "error")
-    lines.append(f"SUMMARY: submitted={submitted}, empty={empty}, not_found={not_found}, error={errors}")
-    lines.append(f"[/FTP_SCAN_RESULT]")
+    if not_found:
+        lines.append(f"结果：{len(submitted)}/{len(dirs_sorted)} 个目录找到提交，{len(not_found)} 个未找到")
+    else:
+        lines.append(f"结果：{len(dirs_sorted)} 个目录已全部找到提交")
+    lines.extend([
+        f"- 实际扫描目录：{len(dirs_sorted)} 个",
+        f"- 已提交目录：{len(submitted)} 个",
+        f"- 未提交目录：{len(not_found)} 个",
+        f"- 空提交目录：{len(empty)} 个",
+        f"- 匹配文件：{total_files} 个",
+        "",
+    ])
+
+    # Table: submitted directories
+    if submitted:
+        lines.append("### 已提交目录")
+        lines.append("")
+        lines.append("| 目录 | 状态 | 匹配方式 | 文件 |")
+        lines.append("|---|---|---|---|")
+        for d in submitted:
+            raw_name = d.get("raw_dir_name", "?")
+            matched_by = _MATCHED_BY_LABELS.get(d.get("matched_by"), "-")
+            files = d.get("matched_files", [])
+
+            if len(files) == 1:
+                f = files[0]
+                fname = f.get("raw_file_name", "?")
+                fsize = _format_file_size(f.get("file_size"))
+                file_col = f"{fname}（{fsize}）"
+            elif len(files) > 1:
+                file_col = f"{len(files)} 个文件，见下方详情"
+            else:
+                file_col = "-"
+
+            lines.append(f"| {raw_name} | 已提交 | {matched_by} | {file_col} |")
+        lines.append("")
+
+    # Multi-file detail section
+    multi_dirs = [d for d in submitted if len(d.get("matched_files", [])) > 1]
+    if multi_dirs:
+        lines.append("### 多文件目录详情")
+        lines.append("")
+        for d in multi_dirs:
+            raw_name = d.get("raw_dir_name", "?")
+            nested = d.get("scanned_nested_dirs", [])
+            if nested:
+                lines.append(f"**{raw_name} / {'、'.join(nested)}**")
+            else:
+                lines.append(f"**{raw_name}**")
+            for f in d.get("matched_files", []):
+                fname = f.get("raw_file_name", "?")
+                fsize = _format_file_size(f.get("file_size"))
+                lines.append(f"- {fname}（{fsize}）")
+            lines.append("")
+
+    # Not found
+    if not_found:
+        lines.append("### 未提交目录")
+        lines.append("")
+        for d in not_found:
+            raw_name = d.get("raw_dir_name", "?")
+            lines.append(f"- {raw_name}")
+        lines.append("")
+
+    # Errors
+    if errors:
+        lines.append("### 读取失败")
+        lines.append("")
+        for d in errors:
+            raw_name = d.get("raw_dir_name", "?")
+            err = d.get("error", "未知错误")
+            lines.append(f"- {raw_name}: {err}")
+        lines.append("")
+
+    # Conclusion
+    if not not_found and not empty:
+        lines.append(f"结论：大佬，这个路径下 {len(dirs_sorted)} 个作业目录都找到了你的提交，未发现缺交。")
+    elif not_found:
+        lines.append(f"结论：大佬，{len(not_found)} 个目录没找到你的提交：{'、'.join(d.get('raw_dir_name', '?') for d in not_found)}")
+    elif empty:
+        lines.append(f"结论：大佬，{len(empty)} 个目录有异常（空文件或空目录），需要确认。")
 
     return "\n".join(lines)
 
