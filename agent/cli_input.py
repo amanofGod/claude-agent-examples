@@ -77,7 +77,9 @@ class CliInput:
 
         try:
             raw = session.prompt(self._prompt_str)
-        except (EOFError, KeyboardInterrupt):
+        except KeyboardInterrupt:
+            raise
+        except EOFError:
             raise
         except Exception:
             return self._fallback_prompt()
@@ -88,7 +90,9 @@ class CliInput:
         """Fallback to plain input() if prompt_toolkit unavailable."""
         try:
             raw = input(self._prompt_str)
-        except (EOFError, KeyboardInterrupt):
+        except KeyboardInterrupt:
+            raise
+        except EOFError:
             raise
         return self._process_input(raw)
 
