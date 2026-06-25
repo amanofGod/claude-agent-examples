@@ -379,32 +379,50 @@ def resolve_password(profile: dict) -> tuple[str, str]:
     """Resolve password for a profile. Returns (password, status).
 
     Priority:
-    1. password_rule == "same_as_username"
-    2. Profile-specific env: FTP_PASSWORD_{USERNAME}
-    3. Generic env: FTP_PASSWORD (only if host/username match)
-    4. Missing
+    1. Profile-name env: FTP_{NAME}_PASSWORD (exact or substring match)
+    2. Username env: FTP_PASSWORD_{USERNAME}
+    3. Generic FTP_PASSWORD (only if FTP_USER matches)
+    4. password_rule == "same_as_username"
+    5. Missing
     """
-    # 1. password_rule
-    if profile.get("password_rule") == "same_as_username":
-        return profile.get("username", ""), "rule_same_as_username"
-
     username = profile.get("username", "")
-    host = profile.get("host", "")
+    profile_name = profile.get("profile_name", "")
 
-    # 2. Profile-specific env
+    # 1. Profile-name-based env: look for FTP_*_PASSWORD where * matches profile name
+    #    e.g. profile "2026OPENSTACK管理平台_一班" → matches FTP_OPENSTACK_PASSWORD
+    if profile_name:
+        # Exact match
+        env_key = f"FTP_{profile_name.upper().replace('-', '_').replace(' ', '_')}_PASSWORD"
+        pwd = _os.environ.get(env_key, "")
+        if pwd:
+            return pwd, f"env:{env_key}"
+
+        # Substring match: find env vars like FTP_OPENSTACK_PASSWORD
+        # where OPENSTACK appears in profile_name
+        profile_upper = profile_name.upper()
+        for key, val in _os.environ.items():
+            if key.startswith("FTP_") and key.endswith("_PASSWORD") and val:
+                # Extract the middle part: FTP_OPENSTACK_PASSWORD → OPENSTACK
+                middle = key[4:-9]  # Remove FTP_ prefix and _PASSWORD suffix
+                if middle and middle in profile_upper:
+                    return val, f"env:{key}"
+
+    # 2. Username-based env: FTP_PASSWORD_UPLOAD_2160
     if username:
         pwd = _os.environ.get(f"FTP_PASSWORD_{username.upper()}", "")
         if pwd:
-            return pwd, "env_specific"
+            return pwd, f"env:FTP_PASSWORD_{username.upper()}"
 
-    # 3. Generic FTP_PASSWORD — only if we can confirm it belongs to this profile
-    # Don't blindly use it for any profile
+    # 3. Generic FTP_PASSWORD (only if FTP_USER matches this profile's username)
     pwd = _os.environ.get("FTP_PASSWORD", "")
     if pwd and username:
-        # If FTP_USER matches this profile's username, safe to use
         env_user = _os.environ.get("FTP_USER", "")
         if env_user == username:
-            return pwd, "env_generic"
+            return pwd, "env:FTP_PASSWORD"
+
+    # 4. password_rule fallback
+    if profile.get("password_rule") == "same_as_username":
+        return profile.get("username", ""), "rule_same_as_username"
 
     return "", "missing"
 
@@ -412,12 +430,10 @@ def resolve_password(profile: dict) -> tuple[str, str]:
 def get_password_display(profile: dict) -> str:
     """Get human-readable password status for display to user."""
     _, status = resolve_password(profile)
+    if status.startswith("env:"):
+        return f"已从 .env 读取 ({status[4:]})"
     if status == "rule_same_as_username":
         return "按规则使用账号同密码"
-    if status == "env_specific":
-        return "已从环境变量读取"
-    if status == "env_generic":
-        return "已从 .env 配置读取"
     return "未保存，需要你补充"
 
 

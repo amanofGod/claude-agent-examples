@@ -2,6 +2,218 @@
   "scan_path": "/2026OPENSTACK管理平台/一班",
   "submitter_keyword": "2340231121",
   "scanned_assignment_dirs_count": 13,
-  "user_visible_markdown": "【查数东回报】\n\n差事：扫描 FTP 作业提交情况\n扫描路径：/2026OPENSTACK管理平台/一班\n匹配关键词：2340231121\n\n结果：13 个目录已全部找到提交\n- 实际扫描目录：13 个\n- 已提交目录：13 个\n- 未提交目录：0 个\n- 空提交目录：0 个\n- 匹配文件：15 个\n\n### 已提交目录\n\n| 目录 | 状态 | 匹配方式 | 文件 |\n|---|---|---|---|\n| 3 | 已提交 | 文件名匹配 | 2340231121-郭润炜-认证服务图形化界面操作实验报告.docx（692 KB） |\n| 4 | 已提交 | 文件名匹配 | 2340231121-郭润炜-认证服务命令行操作实验报告.docx（432 KB） |\n| 5.1 | 已提交 | 文件名匹配 | 2340231121-郭润炜-glance服务图形化操作实验报告.docx（348 KB） |\n| 5.2 | 已提交 | 文件名匹配 | 2340231121-郭润炜-glance服务命令行操作实验报告.docx（598 KB） |\n| 7.1 | 已提交 | 文件名匹配 | 2 个文件，见下方详情 |\n| 7.2 | 已提交 | 文件名匹配 | 2340231121-郭润炜-nova服务命令行操作实验报告.docx（498 KB） |\n| 8 | 已提交 | 文件名匹配 | 2340231121-郭润炜-cinder服务图形化操作实验报告.docx（318 KB） |\n| 9 | 已提交 | 文件名匹配 | 2340231121-郭润炜-cinder服务命令行操作实验报告.docx（362 KB） |\n| 10 | 已提交 | 文件名匹配 | 2340231121-郭润炜-neutron服务图形化操作实验报告.docx（624 KB） |\n| 11 | 已提交 | 文件名匹配 | 2340231121-郭润炜-neutron服务命令行操作实验报告.docx（544 KB） |\n| 16 | 已提交 | 嵌套目录匹配 | 2 个文件，见下方详情 |\n| 17综合实验 | 已提交 | 文件名匹配 | 2340231121-郭润炜-openstack综合性实验实验报告.docx（2.72 MB） |\n| 18考核报告 | 已提交 | 文件名匹配 | 2340231121-郭润炜-OPENSTACK考核报告(最新).docx（3.93 MB） |\n\n### 多文件目录详情\n\n**7.1**\n- 2340231121-郭润炜-nova服务图形化操作实验报告.docx（566 KB）\n- 2340231121-郭润炜-nova服务图形化操作实验报告（最新版）.docx（566 KB）\n\n**16 / 多节点部署OPENSTACK**\n- 2340231121-郭润炜-多节点部署OPENSTACK平台实验报告(新).docx（2.37 MB）\n- 2340231121-郭润炜-多节点部署OPENSTACK平台实验报告.docx（2.40 MB）\n\n结论：大佬，这个路径下 13 个作业目录都找到了你的提交，未发现缺交。\n(debug: 原始数据已保存到 data\\debug\\ftp_scan_raw.json)",
-  "debug_saved": true
+  "results": [
+    {
+      "raw_dir_name": "10",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/10",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-neutron服务图形化操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/10/2340231121-郭润炜-neutron服务图形化操作实验报告.docx",
+          "file_size": 639453,
+          "file_size_display": "639453 字节",
+          "modify": "20260509022320.781"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "11",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/11",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-neutron服务命令行操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/11/2340231121-郭润炜-neutron服务命令行操作实验报告.docx",
+          "file_size": 557048,
+          "file_size_display": "557048 字节",
+          "modify": "20260511025952.505"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "16",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/16",
+      "status": "submitted",
+      "matched_by": "nested_directory",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-多节点部署OPENSTACK平台实验报告(新).docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/16/多节点部署OPENSTACK/2340231121-郭润炜-多节点部署OPENSTACK平台实验报告(新).docx",
+          "file_size": 2486835,
+          "file_size_display": "2486835 字节",
+          "modify": "20260622011740.706"
+        },
+        {
+          "raw_file_name": "2340231121-郭润炜-多节点部署OPENSTACK平台实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/16/多节点部署OPENSTACK/2340231121-郭润炜-多节点部署OPENSTACK平台实验报告.docx",
+          "file_size": 2511469,
+          "file_size_display": "2511469 字节",
+          "modify": "20260615022635.243"
+        }
+      ],
+      "scanned_nested_dirs": [
+        "多节点部署OPENSTACK"
+      ]
+    },
+    {
+      "raw_dir_name": "17综合实验",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/17综合实验",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-openstack综合性实验实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/17综合实验/2340231121-郭润炜-openstack综合性实验实验报告.docx",
+          "file_size": 2852437,
+          "file_size_display": "2852437 字节",
+          "modify": "20260622010854.192"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "18考核报告",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/18考核报告",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-OPENSTACK考核报告(最新).docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/18考核报告/2340231121-郭润炜-OPENSTACK考核报告(最新).docx",
+          "file_size": 4124064,
+          "file_size_display": "4124064 字节",
+          "modify": "20260622044028.759"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "3",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/3",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-认证服务图形化界面操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/3/2340231121-郭润炜-认证服务图形化界面操作实验报告.docx",
+          "file_size": 708486,
+          "file_size_display": "708486 字节",
+          "modify": "20260317021441.326"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "4",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/4",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-认证服务命令行操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/4/2340231121-郭润炜-认证服务命令行操作实验报告.docx",
+          "file_size": 442852,
+          "file_size_display": "442852 字节",
+          "modify": "20260323023252.104"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "5.1",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/5.1",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-glance服务图形化操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/5.1/2340231121-郭润炜-glance服务图形化操作实验报告.docx",
+          "file_size": 356621,
+          "file_size_display": "356621 字节",
+          "modify": "20260330021040.022"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "5.2",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/5.2",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-glance服务命令行操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/5.2/2340231121-郭润炜-glance服务命令行操作实验报告.docx",
+          "file_size": 612838,
+          "file_size_display": "612838 字节",
+          "modify": "20260331021043.722"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "7.1",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/7.1",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-nova服务图形化操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/7.1/2340231121-郭润炜-nova服务图形化操作实验报告.docx",
+          "file_size": 579586,
+          "file_size_display": "579586 字节",
+          "modify": "20260413023422.083"
+        },
+        {
+          "raw_file_name": "2340231121-郭润炜-nova服务图形化操作实验报告（最新版）.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/7.1/2340231121-郭润炜-nova服务图形化操作实验报告（最新版）.docx",
+          "file_size": 579940,
+          "file_size_display": "579940 字节",
+          "modify": "20260413023537.260"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "7.2",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/7.2",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-nova服务命令行操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/7.2/2340231121-郭润炜-nova服务命令行操作实验报告.docx",
+          "file_size": 510004,
+          "file_size_display": "510004 字节",
+          "modify": "20260414015852.230"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "8",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/8",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-cinder服务图形化操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/8/2340231121-郭润炜-cinder服务图形化操作实验报告.docx",
+          "file_size": 325319,
+          "file_size_display": "325319 字节",
+          "modify": "20260421020355.168"
+        }
+      ]
+    },
+    {
+      "raw_dir_name": "9",
+      "raw_dir_path": "/2026OPENSTACK管理平台/一班/9",
+      "status": "submitted",
+      "matched_by": "file_name",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-cinder服务命令行操作实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/9/2340231121-郭润炜-cinder服务命令行操作实验报告.docx",
+          "file_size": 370825,
+          "file_size_display": "370825 字节",
+          "modify": "20260427020742.167"
+        }
+      ]
+    }
+  ]
 }
