@@ -59,7 +59,6 @@ class CliInput:
 
                 self._session = PromptSession(
                     multiline=False,
-                    enable_history_prompt=False,
                 )
                 # patch_stdout ensures prompt_toolkit plays nice with
                 # background threads and logger output
