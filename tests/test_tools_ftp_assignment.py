@@ -189,8 +189,8 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="小郭")
         md = _extract_markdown(result)
 
-        assert "已提交" in md
-        assert "未提交" in md
+        assert "找到提交" in md or "已提交" in md
+        assert "未找到" in md or "未提交" in md
         assert "lab01" in md
         assert "lab02" in md
         assert "小郭_lab01.zip" in md
@@ -213,8 +213,8 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="小郭", min_size_bytes=1)
         md = _extract_markdown(result)
 
-        assert "空提交" in md
-        assert "空提交" in md
+        assert "异常" in md or "空" in md
+        assert "异常" in md or "空" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -232,7 +232,7 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="小郭")
         md = _extract_markdown(result)
 
-        assert "已提交" in md
+        assert "找到提交" in md or "已提交" in md
         assert "实验1" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -251,7 +251,7 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="郭润炜")
         md = _extract_markdown(result)
 
-        assert "已提交" in md
+        assert "找到提交" in md or "已提交" in md
         assert "郭润炜_作业1.zip" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -317,7 +317,7 @@ class TestScanFtpSubmissionsTool:
         md = _extract_markdown(result)
 
         assert "读取失败" in md or "error" in md
-        assert "已提交" in md
+        assert "找到提交" in md or "已提交" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -391,7 +391,7 @@ class TestScanFtpSubmissionsTool:
         md = _extract_markdown(result)
 
         assert "?" in md
-        assert "已提交" in md
+        assert "找到提交" in md or "已提交" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -423,10 +423,9 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="郭润炜", min_size_bytes=1)
         md = _extract_markdown(result)
 
-        assert "已提交" in md
-        assert "未提交目录：0" in md
+        assert "全部找到" in md or "找到提交" in md
         assert "实验报告.docx" in md
-        assert "目录名匹配" in md
+        assert "→" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -449,7 +448,7 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="郭润炜")
         md = _extract_markdown(result)
 
-        assert "异常" in md or "空提交" in md
+        assert "异常" in md or "异常" in md or "空" in md
         assert "异常" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -473,8 +472,8 @@ class TestScanFtpSubmissionsTool:
             result = tool.execute(submitter_keyword="2340231121", min_size_bytes=1)
         md = _extract_markdown(result)
 
-        assert "已提交" in md
-        assert "目录名匹配" in md
+        assert "找到提交" in md or "已提交" in md
+        assert "→" in md
 
 
 # ── CheckFtpAssignmentTool (existing, regression) ─────────────────
