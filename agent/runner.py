@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ class AgentRunner:
         self.max_context = max_context
         self.compact_threshold = compact_threshold
         self.max_turns = max_turns
+        self.recent_turns_limit: int | None = int(os.environ.get("AGENT_RECENT_TURNS_LIMIT", "0")) or None
         self.last_user_visible_markdown: str | None = None
 
     def step(self, history: list) -> str:
@@ -49,13 +51,19 @@ class AgentRunner:
             if self.max_turns is not None and turns >= self.max_turns:
                 return f"（达到 max_turns={self.max_turns} 上限, 未办妥；history 中已有部分进展）"
             turns += 1
+
+            # Limit history to recent turns to avoid slow LLM calls
+            messages = history
+            if self.recent_turns_limit and len(history) > self.recent_turns_limit * 2:
+                messages = history[-(self.recent_turns_limit * 2):]
+
             try:
                 message = self.client.messages.create(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=self.system_prompt,
                     tools=self.registry.get_definitions(),
-                    messages=history,
+                    messages=messages,
                 )
             except Exception as exc:
                 return f"（LLM 调用失败: {exc}）"

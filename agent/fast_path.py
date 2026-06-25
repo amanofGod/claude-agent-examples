@@ -5,6 +5,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -175,7 +176,7 @@ _FTP_FIELD_INDICATORS = [
 
 
 def is_ftp_scan_request(text: str) -> bool:
-    """Detect if user input is an FTP assignment scan request."""
+    """Detect if user input is an FTP assignment scan request with explicit params."""
     text_lower = text.lower()
 
     # Has FTP-related keyword
@@ -196,6 +197,112 @@ def is_ftp_scan_request(text: str) -> bool:
         return True
 
     return False
+
+
+# ── Short FTP query detection (no explicit params) ────────────────
+
+_SHORT_FTP_KEYWORDS = [
+    "查作业", "作业交了", "作业交齐", "提交情况",
+    "交了没", "交齐了吗", "作业情况", "提交了没",
+    "查上次", "openstack作业", "查一下作业",
+]
+
+
+def is_short_ftp_query(text: str) -> bool:
+    """Detect short FTP query without explicit host/path params.
+
+    These should trigger profile lookup, not LLM call.
+    """
+    text_lower = text.lower().strip()
+    return any(kw in text_lower for kw in _SHORT_FTP_KEYWORDS)
+
+
+# ── Confirmation detection ────────────────────────────────────────
+
+_CONFIRM_KEYWORDS = {"是", "对", "嗯", "好", "确认", "按这个查", "直接查", "查", "ok", "yes"}
+_CANCEL_KEYWORDS = {"取消", "算了", "不查了", "cancel", "不用了", "不是", "换一个"}
+
+
+def is_confirm_command(text: str) -> bool:
+    text = text.strip().lower()
+    return text in _CONFIRM_KEYWORDS
+
+
+def is_cancel_command(text: str) -> bool:
+    """Check if user wants to cancel the pending task."""
+    text = text.strip().lower()
+    return text in _CANCEL_KEYWORDS
+
+
+# ── Profile management ────────────────────────────────────────────
+
+_PROFILE_PATH = Path.home() / ".config" / "claude-agent" / "ftp_last_profile.json"
+
+
+def save_ftp_profile(
+    host: str,
+    port: int,
+    username: str,
+    base_dir: str,
+    encoding: str,
+    submitter_keyword: str,
+    summary: dict | None = None,
+) -> None:
+    """Save last successful FTP scan config (no password)."""
+    profile = {
+        "type": "ftp_assignment_profile",
+        "profile_name": _derive_profile_name(base_dir),
+        "host": host,
+        "port": port,
+        "username": username,
+        "password_source": "env_or_session",
+        "base_dir": base_dir,
+        "encoding": encoding,
+        "last_submitter_keyword": submitter_keyword,
+        "last_success_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+    }
+    if summary:
+        profile["last_summary"] = summary
+
+    _PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _PROFILE_PATH.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
+    logger.info("Saved FTP profile: %s", profile["profile_name"])
+
+
+def load_ftp_profile() -> dict | None:
+    """Load last successful FTP scan config."""
+    if not _PROFILE_PATH.exists():
+        return None
+    try:
+        data = json.loads(_PROFILE_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("type") == "ftp_assignment_profile":
+            return data
+    except (json.JSONDecodeError, OSError):
+        pass
+    return None
+
+
+def _derive_profile_name(base_dir: str) -> str:
+    """Derive a short profile name from base_dir path."""
+    parts = [p for p in base_dir.strip("/").split("/") if p]
+    if len(parts) >= 2:
+        return f"{parts[-2]}_{parts[-1]}"
+    return parts[-1] if parts else "default"
+
+
+def resolve_password(profile: dict) -> str:
+    """Try to resolve password from env vars."""
+    # Check FTP_PASSWORD env var
+    import os
+    pwd = os.environ.get("FTP_PASSWORD", "")
+    if pwd:
+        return pwd
+    # Check profile-specific env var
+    host = profile.get("host", "").replace(".", "_")
+    pwd = os.environ.get(f"FTP_PASSWORD_{host}", "")
+    if pwd:
+        return pwd
+    return ""
 
 
 # ── Main parsing function ────────────────────────────────────────

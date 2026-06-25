@@ -9,7 +9,11 @@ from dotenv import load_dotenv
 
 from .llm_adapter import CompatClient, create_client
 from .ftp_profiles import FtpProfileManager
-from .fast_path import parse_ftp_request, fill_student_keyword, is_cancel_command, is_ftp_scan_request, PendingFtpTask
+from .fast_path import (
+    parse_ftp_request, fill_student_keyword, is_cancel_command, is_ftp_scan_request,
+    PendingFtpTask, is_short_ftp_query, is_confirm_command,
+    save_ftp_profile, load_ftp_profile, resolve_password,
+)
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -279,44 +283,98 @@ class AgentLoop:
         # Cancel pending task
         if self.pending_ftp_task and is_cancel_command(command):
             self.pending_ftp_task = None
-            return "副手\U0001f9df‍♂️: 好的大佬，FTP 查询已取消。"
+            return "副手\U0001f9df‍♂️: 好的大佬，查询已取消。"
+
+        # Confirmation: user says "是/对/确认" for pending profile
+        if self.pending_ftp_task and self.pending_ftp_task.get("type") == "confirm_profile":
+            if is_confirm_command(command):
+                profile = self.pending_ftp_task["profile"]
+                self.pending_ftp_task = None
+                return self._execute_ftp_scan_from_profile(profile)
+            elif is_cancel_command(command):
+                self.pending_ftp_task = None
+                return "副手\U0001f9df‍♂️: 好的大佬，不查了。要查的时候把 host、路径、学号发我就行。"
 
         # Pending task: user provides student ID/name
-        if self.pending_ftp_task and not self.pending_ftp_task.submitter_keyword:
-            from .fast_path import _is_student_id_input
-            if _is_student_id_input(command):
-                self.pending_ftp_task.submitter_keyword = command.strip()
-                return self._execute_ftp_scan(self.pending_ftp_task)
+        if self.pending_ftp_task and isinstance(self.pending_ftp_task, PendingFtpTask):
+            if not self.pending_ftp_task.submitter_keyword:
+                from .fast_path import _is_student_id_input
+                if _is_student_id_input(command):
+                    self.pending_ftp_task.submitter_keyword = command.strip()
+                    return self._execute_ftp_scan(self.pending_ftp_task)
 
-        # New FTP request detection
+        # New FTP request with explicit params
         ftp_task = parse_ftp_request(command)
-        if ftp_task is None:
-            return None
+        if ftp_task is not None:
+            # Fill in missing password if "用户名密码都是 X"
+            if ftp_task.username and not ftp_task.password:
+                ftp_task.password = ftp_task.username
+            if ftp_task.password and not ftp_task.username:
+                ftp_task.username = ftp_task.password
 
-        # Fill in missing password if "用户名密码都是 X"
-        if ftp_task.username and not ftp_task.password:
-            ftp_task.password = ftp_task.username
-        if ftp_task.password and not ftp_task.username:
-            ftp_task.username = ftp_task.password
+            if ftp_task.is_complete():
+                return self._execute_ftp_scan(ftp_task)
 
-        # Check if complete
-        if ftp_task.is_complete():
-            return self._execute_ftp_scan(ftp_task)
+            # Incomplete: ask for missing fields
+            self.pending_ftp_task = ftp_task
+            missing = ftp_task.missing_fields()
+            logger.info("FTP fast path: missing %s", missing)
+            return (
+                f"副手\U0001f9df‍♂️: 好的大佬，FTP 信息收到。\n"
+                f"  服务器: {ftp_task.host or '未识别'}\n"
+                f"  账号: {ftp_task.username or '未识别'}\n"
+                f"  路径: {ftp_task.base_dir or '未识别'}\n"
+                f"  还差: {', '.join(missing)}\n"
+                f"  请补充一下，或者输入'取消'放弃。"
+            )
 
-        # Incomplete: ask for missing fields
-        self.pending_ftp_task = ftp_task
-        missing = ftp_task.missing_fields()
-        debug_info = ftp_task.to_debug_dict()
-        logger.info("FTP fast path: parsed params %s, missing: %s", debug_info, missing)
+        # Short FTP query without explicit params → check saved profile
+        if is_short_ftp_query(command):
+            profile = load_ftp_profile()
+            if profile:
+                self.pending_ftp_task = {"type": "confirm_profile", "profile": profile}
+                pwd = resolve_password(profile)
+                pwd_status = "已配置" if pwd else "需要你提供密码"
+                return (
+                    f"副手\U0001f9df‍♂️: 大佬，是按上次这个配置查吗？\n"
+                    f"\n"
+                    f"  课程：{profile.get('profile_name', '?')}\n"
+                    f"  FTP：{profile.get('host', '?')}\n"
+                    f"  账号：{profile.get('username', '?')}\n"
+                    f"  路径：{profile.get('base_dir', '?')}\n"
+                    f"  匹配：{profile.get('last_submitter_keyword', '?')}\n"
+                    f"  密码：{pwd_status}\n"
+                    f"\n"
+                    f"  回复'是'我就直接查；要换配置就把新的 host/路径/学号发我。"
+                )
+            else:
+                return (
+                    f"副手\U0001f9df‍♂️: 大佬，没有找到上次的 FTP 配置。\n"
+                    f"  请把 host、账号、路径、学号一起发我，比如：\n"
+                    f"  '查作业 host172.16.3.242 用户名xxx 密码xxx 路径/xxx 学号xxx'"
+                )
 
-        return (
-            f"副手\U0001f9df‍♂️: 好的大佬，FTP 信息收到。\n"
-            f"  服务器: {ftp_task.host or '未识别'}\n"
-            f"  账号: {ftp_task.username or '未识别'}\n"
-            f"  路径: {ftp_task.base_dir or '未识别'}\n"
-            f"  还差: {', '.join(missing)}\n"
-            f"  请补充一下，或者输入'取消'放弃。"
+        return None
+
+    def _execute_ftp_scan_from_profile(self, profile: dict) -> str:
+        """Execute FTP scan from a saved profile."""
+        password = resolve_password(profile)
+        if not password:
+            return (
+                "副手\U0001f9df‍♂️: 大佬，密码没找到。"
+                "请把密码发我，或者在 .env 里设置 FTP_PASSWORD。"
+            )
+
+        task = PendingFtpTask(
+            host=profile.get("host", ""),
+            port=profile.get("port", 21),
+            username=profile.get("username", ""),
+            password=password,
+            base_dir=profile.get("base_dir", ""),
+            encoding=profile.get("encoding", "gbk"),
+            submitter_keyword=profile.get("last_submitter_keyword", ""),
         )
+        return self._execute_ftp_scan(task)
 
     def _execute_ftp_scan(self, task: PendingFtpTask) -> str:
         """Execute FTP scan directly via tool, bypass LLM."""
@@ -349,9 +407,21 @@ class AgentLoop:
         # Parse tool result and output user_visible_markdown directly
         try:
             data = json.loads(result)
-            if isinstance(data, dict) and data.get("user_visible_markdown"):
-                print("查数东: 老大，我回来了，结果如下：")
-                return data["user_visible_markdown"]
+            if isinstance(data, dict):
+                # Save profile on success
+                if data.get("status") == "ok" or data.get("scanned_assignment_dirs_count"):
+                    save_ftp_profile(
+                        host=task.host,
+                        port=task.port,
+                        username=task.username,
+                        base_dir=task.base_dir,
+                        encoding=task.encoding,
+                        submitter_keyword=task.submitter_keyword,
+                        summary={"scanned_dirs": data.get("scanned_assignment_dirs_count", 0)},
+                    )
+                if data.get("user_visible_markdown"):
+                    print("查数东: 老大，我回来了，结果如下：")
+                    return data["user_visible_markdown"]
         except (json.JSONDecodeError, TypeError):
             pass
 
