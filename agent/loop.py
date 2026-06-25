@@ -212,6 +212,11 @@ class AgentLoop:
             self.pending_ftp = None
             return "好的大佬，查询已取消。"
 
+        # Confirm: pending task is complete, user says "是/对/查"
+        if self.pending_ftp and self.pending_ftp.is_complete():
+            if command.strip().lower() in ("是", "对", "查", "好", "ok", "yes", "y", "确认", "直接查"):
+                return self._execute_scan(self.pending_ftp)
+
         # Pending: try to fill missing fields from this input
         if self.pending_ftp and not self.pending_ftp.is_complete():
             # First check if .env has connection params we can fill
