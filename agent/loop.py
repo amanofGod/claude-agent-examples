@@ -15,6 +15,10 @@ from .fast_path import (
     save_ftp_profile, load_ftp_profile, list_ftp_profiles, delete_ftp_profile,
     resolve_password, get_password_display,
 )
+from .env_config import (
+    is_env_line, parse_env_line, is_sensitive_key, mask_value,
+    format_env_pairs, load_env_file, save_env_file, extract_ftp_profile_hint,
+)
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -80,6 +84,8 @@ class AgentLoop:
         )
         self.history: list = []
         self.pending_ftp_task: PendingFtpTask | None = None
+        self.env_collecting: dict[str, str] | None = None  # pending env config pairs
+        self.session_secrets: dict[str, str] = {}  # in-memory only, not persisted
 
     def _setup_tools(self) -> ToolRegistry:
         """Register built-in tools and return the registry."""
@@ -245,6 +251,46 @@ class AgentLoop:
                 print(f"已修复 {fixed} 条损坏的 history 条目")
                 print()
                 continue
+
+            # ── /env: enter multi-line config mode ────────────
+            if command == "/env":
+                self.env_collecting = {}
+                print("副手\U0001f9df‍♂️: 大佬，进入配置模式。请粘贴 KEY=VALUE，多行也行，输入 /end 结束。")
+                print()
+                continue
+
+            # ── Env config collection mode ─────────────────────
+            if self.env_collecting is not None:
+                if command == "/end" or command == "/end ":
+                    self._finish_env_collection()
+                    continue
+                if is_cancel_command(command):
+                    self.env_collecting = None
+                    print("副手\U0001f9df‍♂️: 配置已取消。")
+                    print()
+                    continue
+                # Collect KEY=VALUE lines
+                parsed = parse_env_line(command)
+                if parsed:
+                    self.env_collecting[parsed[0]] = parsed[1]
+                    print(f"  已记录: {parsed[0]} = {mask_value(parsed[0], parsed[1])}")
+                else:
+                    print(f"  格式不对，正确格式是 KEY=VALUE，或者输入 /end 结束。")
+                continue
+
+            # ── Direct KEY=VALUE fast path ─────────────────────
+            if is_env_line(command):
+                self._handle_single_env_line(command)
+                continue
+
+            # ── Env save confirmation ──────────────────────────
+            if self.pending_ftp_task and self.pending_ftp_task.get("type") == "confirm_env_save":
+                if command in ("保存", "save", "是"):
+                    self._save_pending_env()
+                    continue
+                elif command in ("仅本次", "session", "临时"):
+                    self._keep_env_session_only()
+                    continue
 
             # ── Fast path: FTP assignment scan ─────────────────
             fast_path_result = self._try_fast_path(user_input)
@@ -478,3 +524,103 @@ class AgentLoop:
         # Fallback: return raw result
         print("查数东: 老大，我回来了，结果如下：")
         return result
+
+    # ── Env config helpers ─────────────────────────────────────────
+
+    def _finish_env_collection(self) -> None:
+        """Finish multi-line env config collection and prompt for save."""
+        pairs = self.env_collecting or {}
+        self.env_collecting = None
+
+        if not pairs:
+            print("副手\U0001f9df‍♂️: 没有读取到配置。")
+            print()
+            return
+
+        self.pending_ftp_task = {"type": "confirm_env_save", "pairs": pairs}
+        print(f"副手\U0001f9df‍♂️: 配置已读取：\n")
+        print(format_env_pairs(pairs))
+        print()
+        print("是否保存到 .env？回复'保存'写入，回复'仅本次'只用于当前会话。")
+        print()
+
+    def _handle_single_env_line(self, line: str) -> None:
+        """Handle a single KEY=VALUE line entered directly."""
+        parsed = parse_env_line(line)
+        if not parsed:
+            return
+        key, value = parsed
+
+        # Save to pending and prompt for more
+        if not self.pending_ftp_task or self.pending_ftp_task.get("type") != "confirm_env_save":
+            self.pending_ftp_task = {"type": "confirm_env_save", "pairs": {}}
+
+        self.pending_ftp_task["pairs"][key] = value
+        pairs = self.pending_ftp_task["pairs"]
+
+        print(f"  已记录: {key} = {mask_value(key, value)}")
+
+        # Check if we have enough for an FTP config
+        hint = extract_ftp_profile_hint(pairs)
+        if hint:
+            print()
+            print(f"副手\U0001f9df‍♂️: 检测到 FTP 配置：")
+            print(f"  服务器: {hint['host']}:{hint['port']}")
+            print(f"  账号: {hint['username']}")
+            print(f"  密码: {'******' if hint['password'] else '未提供'}")
+            print()
+            print("继续输入其他配置，或者回复'保存'写入 .env，回复'仅本次'只用于当前会话。")
+        print()
+
+    def _save_pending_env(self) -> None:
+        """Save pending env config to .env file."""
+        pairs = self.pending_ftp_task.get("pairs", {}) if self.pending_ftp_task else {}
+        self.pending_ftp_task = None
+
+        if not pairs:
+            print("副手\U0001f9df‍♂️: 没有配置需要保存。")
+            print()
+            return
+
+        env_path = self.root / ".env"
+        count = save_env_file(env_path, pairs, merge=True)
+        print(f"副手\U0001f9df‍♂️: 已保存 {count} 个配置到 .env。")
+
+        # Reload env vars
+        from dotenv import load_dotenv
+        load_dotenv(env_path, override=True)
+
+        # Auto-create FTP profile if enough info
+        hint = extract_ftp_profile_hint(pairs)
+        if hint and hint.get("host") and hint.get("username"):
+            pwd_rule = "same_as_username" if hint.get("password") == hint.get("username") else None
+            save_ftp_profile(
+                host=hint["host"],
+                port=hint["port"],
+                username=hint["username"],
+                base_dir=hint.get("base_dir", "/"),
+                encoding=hint.get("encoding", "utf-8"),
+                submitter_keyword="",
+                password_rule=pwd_rule,
+            )
+            print(f"  已自动创建 FTP profile: {hint['host']}")
+
+        print()
+
+    def _keep_env_session_only(self) -> None:
+        """Keep env config in session only, don't write to .env."""
+        pairs = self.pending_ftp_task.get("pairs", {}) if self.pending_ftp_task else {}
+        self.pending_ftp_task = None
+
+        if not pairs:
+            print("副手\U0001f9df‍♂️: 没有配置需要保存。")
+            print()
+            return
+
+        # Set env vars for current process
+        for k, v in pairs.items():
+            os.environ[k] = v
+            self.session_secrets[k] = v
+
+        print(f"副手\U0001f9df‍♂️: 好的，{len(pairs)} 个配置仅用于本次会话，不会写入 .env。")
+        print()
