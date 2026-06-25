@@ -12,7 +12,7 @@ from .ftp_profiles import FtpProfileManager
 from .fast_path import (
     parse_ftp_request, fill_student_keyword, is_cancel_command, is_ftp_scan_request,
     PendingFtpTask, is_short_ftp_query, is_confirm_command,
-    save_ftp_profile, load_ftp_profile, resolve_password,
+    save_ftp_profile, load_ftp_profile, resolve_password, get_password_display,
 )
 
 from .compactor import Compactor
@@ -333,8 +333,7 @@ class AgentLoop:
             profile = load_ftp_profile()
             if profile:
                 self.pending_ftp_task = {"type": "confirm_profile", "profile": profile}
-                pwd = resolve_password(profile)
-                pwd_status = "已配置" if pwd else "需要你提供密码"
+                pwd_display = get_password_display(profile)
                 return (
                     f"副手\U0001f9df‍♂️: 大佬，是按上次这个配置查吗？\n"
                     f"\n"
@@ -343,7 +342,7 @@ class AgentLoop:
                     f"  账号：{profile.get('username', '?')}\n"
                     f"  路径：{profile.get('base_dir', '?')}\n"
                     f"  匹配：{profile.get('last_submitter_keyword', '?')}\n"
-                    f"  密码：{pwd_status}\n"
+                    f"  密码：{pwd_display}\n"
                     f"\n"
                     f"  回复'是'我就直接查；要换配置就把新的 host/路径/学号发我。"
                 )
@@ -358,11 +357,11 @@ class AgentLoop:
 
     def _execute_ftp_scan_from_profile(self, profile: dict) -> str:
         """Execute FTP scan from a saved profile."""
-        password = resolve_password(profile)
+        password, pwd_status = resolve_password(profile)
         if not password:
             return (
-                "副手\U0001f9df‍♂️: 大佬，密码没找到。"
-                "请把密码发我，或者在 .env 里设置 FTP_PASSWORD。"
+                "副手\U0001f9df‍♂️: 大佬，这个配置我记得，但密码没有保存。\n"
+                "请补充密码，比如回复：用户名密码都是 upload_2160"
             )
 
         task = PendingFtpTask(
@@ -410,6 +409,8 @@ class AgentLoop:
             if isinstance(data, dict):
                 # Save profile on success
                 if data.get("status") == "ok" or data.get("scanned_assignment_dirs_count"):
+                    # Detect password_rule: if password == username, save the rule
+                    pwd_rule = "same_as_username" if task.password == task.username else None
                     save_ftp_profile(
                         host=task.host,
                         port=task.port,
@@ -418,6 +419,7 @@ class AgentLoop:
                         encoding=task.encoding,
                         submitter_keyword=task.submitter_keyword,
                         summary={"scanned_dirs": data.get("scanned_assignment_dirs_count", 0)},
+                        password_rule=pwd_rule,
                     )
                 if data.get("user_visible_markdown"):
                     print("查数东: 老大，我回来了，结果如下：")

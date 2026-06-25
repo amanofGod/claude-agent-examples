@@ -247,20 +247,27 @@ def save_ftp_profile(
     encoding: str,
     submitter_keyword: str,
     summary: dict | None = None,
+    password_rule: str | None = None,
 ) -> None:
-    """Save last successful FTP scan config (no password)."""
+    """Save last successful FTP scan config (no plaintext password).
+
+    Args:
+        password_rule: If "same_as_username", password = username.
+                      If None, password must be provided each time.
+    """
     profile = {
         "type": "ftp_assignment_profile",
         "profile_name": _derive_profile_name(base_dir),
         "host": host,
         "port": port,
         "username": username,
-        "password_source": "env_or_session",
         "base_dir": base_dir,
         "encoding": encoding,
         "last_submitter_keyword": submitter_keyword,
         "last_success_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
     }
+    if password_rule:
+        profile["password_rule"] = password_rule
     if summary:
         profile["last_summary"] = summary
 
@@ -290,19 +297,41 @@ def _derive_profile_name(base_dir: str) -> str:
     return parts[-1] if parts else "default"
 
 
-def resolve_password(profile: dict) -> str:
-    """Try to resolve password from env vars."""
-    # Check FTP_PASSWORD env var
+def resolve_password(profile: dict) -> tuple[str, str]:
+    """Resolve password for a profile. Returns (password, status).
+
+    Status: "ready" / "rule_same_as_username" / "env" / "missing"
+    """
     import os
+
+    # 1. password_rule == "same_as_username"
+    if profile.get("password_rule") == "same_as_username":
+        return profile.get("username", ""), "rule_same_as_username"
+
+    # 2. Check .env FTP_PASSWORD
     pwd = os.environ.get("FTP_PASSWORD", "")
     if pwd:
-        return pwd
-    # Check profile-specific env var
-    host = profile.get("host", "").replace(".", "_")
-    pwd = os.environ.get(f"FTP_PASSWORD_{host}", "")
-    if pwd:
-        return pwd
-    return ""
+        return pwd, "env"
+
+    # 3. Check profile-specific env var
+    username = profile.get("username", "")
+    if username:
+        pwd = os.environ.get(f"FTP_PASSWORD_{username.upper()}", "")
+        if pwd:
+            return pwd, "env"
+
+    # 4. No password available
+    return "", "missing"
+
+
+def get_password_display(profile: dict) -> str:
+    """Get human-readable password status for display to user."""
+    _, status = resolve_password(profile)
+    if status == "rule_same_as_username":
+        return "按规则使用账号同密码"
+    if status == "env":
+        return "已从 .env 配置读取"
+    return "未保存，需要你补充"
 
 
 # ── Main parsing function ────────────────────────────────────────
