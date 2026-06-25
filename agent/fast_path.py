@@ -58,8 +58,8 @@ _HOST_PATS = [
     re.compile(r'(?:host|主机|地址|服务器)[\s:：]*' + _IP_RE.pattern, re.I),
     re.compile(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})'),
 ]
-_USER_PATS = [re.compile(r'(?:用户名|账号|user)[\s是:：]*(\S+)', re.I)]
-_PASS_PATS = [re.compile(r'(?:密码|password)[\s是:：]*(\S+)', re.I)]
+_USER_PATS = [re.compile(r'(?:用户名|账号|user)[\s是:：]*=?\s*([^\s=]\S+)', re.I)]
+_PASS_PATS = [re.compile(r'(?:密码|password)[\s是:：]*=?\s*([^\s=]\S+)', re.I)]
 _USERPASS_PATS = [
     re.compile(r'(?:用户名)?密码?都是?[\s:：]*(\S+)', re.I),
     re.compile(r'账号密码都是?[\s:：]*(\S+)', re.I),

@@ -155,6 +155,21 @@ class AgentLoop:
             command = user_input_obj.raw_text.strip()
             if user_input_obj.is_paste:
                 print(user_input_obj.display_text)
+                # Paste env config → handle directly, skip LLM
+                if is_env_paste(command):
+                    pairs = {}
+                    for line in command.splitlines():
+                        parsed = parse_env_line(line.strip())
+                        if parsed:
+                            pairs[parsed[0]] = parsed[1]
+                    if pairs:
+                        print(f"检测到 {len(pairs)} 条配置，密码已脱敏处理。")
+                        # Auto-write to .env
+                        env_path = self.root / ".env"
+                        save_env_file(env_path, pairs, merge=True)
+                        print(f"已保存到 .env，重启后生效。")
+                        print()
+                        continue
 
             # ── Slash commands ─────────────────────────────
             if command == "/team":
@@ -197,11 +212,37 @@ class AgentLoop:
             self.pending_ftp = None
             return "好的大佬，查询已取消。"
 
-        # Pending: waiting for student ID
-        if self.pending_ftp and not self.pending_ftp.submitter_keyword:
-            if is_student_id_input(command):
+        # Pending: try to fill missing fields from this input
+        if self.pending_ftp and not self.pending_ftp.is_complete():
+            # Try parsing this line for any params
+            extras = parse_full_params(command)
+            if extras:
+                if not self.pending_ftp.base_dir and extras.base_dir:
+                    self.pending_ftp.base_dir = extras.base_dir
+                if not self.pending_ftp.submitter_keyword and extras.submitter_keyword:
+                    self.pending_ftp.submitter_keyword = extras.submitter_keyword
+                if not self.pending_ftp.password and extras.password:
+                    self.pending_ftp.password = extras.password
+                if not self.pending_ftp.username and extras.username:
+                    self.pending_ftp.username = extras.username
+                if self.pending_ftp.is_complete():
+                    return self._execute_scan(self.pending_ftp)
+                # Still incomplete
+                return f"已记录，还差: {', '.join(self.pending_ftp.missing())}"
+
+            # Try student ID alone
+            if not self.pending_ftp.submitter_keyword and is_student_id_input(command):
                 self.pending_ftp.submitter_keyword = command.strip()
-                return self._execute_scan(self.pending_ftp)
+                if self.pending_ftp.is_complete():
+                    return self._execute_scan(self.pending_ftp)
+                return f"学号已记录，还差: {', '.join(self.pending_ftp.missing())}"
+
+            # Try path alone (starts with /)
+            if not self.pending_ftp.base_dir and command.startswith("/"):
+                self.pending_ftp.base_dir = command.strip()
+                if self.pending_ftp.is_complete():
+                    return self._execute_scan(self.pending_ftp)
+                return f"路径已记录，还差: {', '.join(self.pending_ftp.missing())}"
 
         # Entry 1: full params in one line
         params = parse_full_params(command)
