@@ -19,6 +19,7 @@ from .env_config import (
     is_env_line, parse_env_line, is_sensitive_key, mask_value,
     format_env_pairs, load_env_file, save_env_file, extract_ftp_profile_hint,
 )
+from .cli_input import CliInput, UserInput, is_env_paste
 
 from .compactor import Compactor
 from .context import ContextBuilder
@@ -86,6 +87,7 @@ class AgentLoop:
         self.pending_ftp_task: PendingFtpTask | None = None
         self.env_collecting: dict[str, str] | None = None  # pending env config pairs
         self.session_secrets: dict[str, str] = {}  # in-memory only, not persisted
+        self.cli = CliInput(prompt_str="You > ")
 
     def _setup_tools(self) -> ToolRegistry:
         """Register built-in tools and return the registry."""
@@ -215,11 +217,16 @@ class AgentLoop:
 
         while True:
             try:
-                user_input = input("You > ")
+                user_input_obj = self.cli.prompt()
             except (EOFError, KeyboardInterrupt):
                 print("\n再见！")
                 break
-            command = user_input.strip()
+
+            command = user_input_obj.raw_text.strip()
+
+            # Show paste summary instead of full content
+            if user_input_obj.is_paste:
+                print(user_input_obj.display_text)
 
             # ── Slash commands ─────────────────────────────────
             if command == "/team":
@@ -276,6 +283,11 @@ class AgentLoop:
                     print(f"  已记录: {parsed[0]} = {mask_value(parsed[0], parsed[1])}")
                 else:
                     print(f"  格式不对，正确格式是 KEY=VALUE，或者输入 /end 结束。")
+                continue
+
+            # ── Paste with env config ─────────────────────────
+            if user_input_obj.is_paste and is_env_paste(user_input_obj.raw_text):
+                self._handle_env_paste(user_input_obj.raw_text)
                 continue
 
             # ── Direct KEY=VALUE fast path ─────────────────────
@@ -542,6 +554,27 @@ class AgentLoop:
         print(format_env_pairs(pairs))
         print()
         print("是否保存到 .env？回复'保存'写入，回复'仅本次'只用于当前会话。")
+        print()
+
+    def _handle_env_paste(self, raw_text: str) -> None:
+        """Handle a paste that's entirely KEY=VALUE lines."""
+        pairs = {}
+        for line in raw_text.splitlines():
+            parsed = parse_env_line(line.strip())
+            if parsed:
+                pairs[parsed[0]] = parsed[1]
+
+        if not pairs:
+            print("副手\U0001f9df‍♂️: 没有读取到配置。")
+            print()
+            return
+
+        self.pending_ftp_task = {"type": "confirm_env_save", "pairs": pairs}
+        count = len(pairs)
+        print(f"副手\U0001f9df‍♂️: 检测到 {count} 条配置：\n")
+        print(format_env_pairs(pairs))
+        print()
+        print("回复'保存'写入 .env，回复'仅本次'只用于当前会话。")
         print()
 
     def _handle_single_env_line(self, line: str) -> None:

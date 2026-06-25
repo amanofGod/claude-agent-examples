@@ -15,3 +15,5 @@ data/parsed_documents/
 data/ocr_cache/
 data/resumes/
 data/user_materials/
+data/pastes/
+data/debug/
