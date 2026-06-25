@@ -396,22 +396,7 @@ def _scan_directory(
     return result
 
 
-def _format_file_size(size_bytes: int | None) -> str:
-    """Format file size from bytes to human-readable (B / KB / MB)."""
-    if size_bytes is None:
-        return "?"
-    if size_bytes < 1024:
-        return f"{size_bytes} B"
-    if size_bytes < 1024 * 1024:
-        return f"{size_bytes / 1024:.0f} KB"
-    return f"{size_bytes / (1024 * 1024):.2f} MB"
-
-
-def _natural_sort_key(name: str):
-    """Sort key for natural ordering: 3, 4, 5.1, 5.2, 7.1, 7.2, 8, 9, 10, 11."""
-    import re
-    parts = re.split(r'(\d+)', name)
-    return [int(p) if p.isdigit() else p for p in parts]
+from .structured_output import format_size as _format_file_size, natural_sort_key as _natural_sort_key, tool_result_with_markdown
 
 
 _MATCHED_BY_LABELS = {
@@ -717,24 +702,22 @@ class ScanFtpSubmissionsTool(Tool):
         if do_debug:
             formatted += f"\n(debug: 原始数据已保存到 {debug_path})"
 
-        # Build final output: structured JSON with user_visible_markdown
-        # The runner checks for user_visible_markdown and outputs it directly
-        # without letting the LLM rewrite it.
-        output_data = {
-            "scan_path": search_base,
-            "submitter_keyword": submitter_keyword,
-            "scanned_assignment_dirs_count": len(results),
-            "user_visible_markdown": formatted,
-            "debug_saved": do_debug,
-        }
-
-        # Save debug tool result
+        # Save debug raw data
         if do_debug:
             debug_dir = Path("data/debug")
             debug_dir.mkdir(parents=True, exist_ok=True)
             (debug_dir / "ftp_tool_result.json").write_text(
-                json.dumps(output_data, ensure_ascii=False, indent=2),
+                json.dumps({
+                    "scan_path": search_base,
+                    "submitter_keyword": submitter_keyword,
+                    "scanned_assignment_dirs_count": len(results),
+                    "results": results,
+                }, ensure_ascii=False, indent=2, default=str),
                 encoding="utf-8",
             )
 
-        return json.dumps(output_data, ensure_ascii=False)
+        return tool_result_with_markdown(
+            formatted,
+            scan_path=search_base,
+            scanned_assignment_dirs_count=len(results),
+        )

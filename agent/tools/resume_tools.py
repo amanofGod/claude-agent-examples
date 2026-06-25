@@ -633,16 +633,27 @@ class GenerateResumeTool(Tool):
                 encoding="utf-8",
             )
 
-        return json.dumps({
-            "status": "ok",
-            "style": style,
-            "resume_path": str(resume_path),
-            "summary_path": str(summary_path),
-            "total_facts": len(facts),
-            "verified_facts": len(verified),
-            "unverified_facts": len(unverified),
-            "missing_info": missing,
-        }, ensure_ascii=False, indent=2)
+        from .structured_output import tool_result_with_markdown
+
+        # Build user-visible summary
+        visible = f"简历已生成（{style}风格）\n"
+        visible += f"使用 {len(verified)} 条有证据的事实"
+        if unverified:
+            visible += f"，{len(unverified)} 条无证据的事实未使用"
+        visible += f"\n\n简历已保存到：{resume_path}"
+        if missing:
+            visible += f"\n\n缺失信息：{', '.join(missing)}"
+
+        return tool_result_with_markdown(
+            visible,
+            status="ok",
+            style=style,
+            resume_path=str(resume_path),
+            summary_path=str(summary_path),
+            total_facts=len(facts),
+            verified_facts=len(verified),
+            missing_info=missing,
+        )
 
     def _gen_internship(self, facts: list[dict], role: str | None) -> str:
         role_line = f"目标岗位：{role}" if role else ""
