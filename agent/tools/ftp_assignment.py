@@ -706,6 +706,10 @@ class ScanFtpSubmissionsTool(Tool):
         if do_debug:
             debug_dir = Path("data/debug")
             debug_dir.mkdir(parents=True, exist_ok=True)
+            (debug_dir / "ftp_scan_raw.json").write_text(
+                json.dumps(scan_data, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8",
+            )
             (debug_dir / "ftp_tool_result.json").write_text(
                 json.dumps({
                     "scan_path": search_base,
@@ -716,8 +720,26 @@ class ScanFtpSubmissionsTool(Tool):
                 encoding="utf-8",
             )
 
-        return tool_result_with_markdown(
-            formatted,
-            scan_path=search_base,
-            scanned_assignment_dirs_count=len(results),
+        # Build AgentResult
+        from .agent_result import AgentResult
+        submitted = [r for r in results if r.get("status") == "submitted"]
+        not_found = [r for r in results if r.get("status") == "not_found"]
+        result = AgentResult(
+            agent="chashudong",
+            agent_display_name="查数东",
+            task="FTP 作业扫描",
+            status="ok" if not not_found else "partial",
+            summary=f"{len(submitted)}/{len(results)} 个目录找到提交",
+            facts=[
+                {
+                    "type": "ftp_submission",
+                    "dir_name": r.get("raw_dir_name", ""),
+                    "status": r.get("status", ""),
+                    "matched_files": [f.get("raw_file_name", "") for f in r.get("matched_files", [])],
+                }
+                for r in submitted
+            ],
+            artifacts=["data/debug/ftp_scan_raw.json", "data/debug/ftp_tool_result.json"] if do_debug else [],
+            user_visible_markdown=formatted,
         )
+        return result.to_json()

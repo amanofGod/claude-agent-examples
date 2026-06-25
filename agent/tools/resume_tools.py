@@ -633,27 +633,45 @@ class GenerateResumeTool(Tool):
                 encoding="utf-8",
             )
 
-        from .structured_output import tool_result_with_markdown
+        from .agent_result import AgentResult, make_agent_markdown
 
         # Build user-visible summary
-        visible = f"简历已生成（{style}风格）\n"
-        visible += f"使用 {len(verified)} 条有证据的事实"
-        if unverified:
-            visible += f"，{len(unverified)} 条无证据的事实未使用"
-        visible += f"\n\n简历已保存到：{resume_path}"
-        if missing:
-            visible += f"\n\n缺失信息：{', '.join(missing)}"
+        sections = []
+        sections.append((
+            f"简历版本：{style}",
+            f"生成文件：\n- {resume_path}\n- {summary_path}",
+        ))
+        sections.append((
+            "使用材料：",
+            f"- 已验证事实：{len(verified)} 条\n- 未验证（无证据）：{len(unverified)} 条",
+        ))
 
-        return tool_result_with_markdown(
-            visible,
-            status="ok",
-            style=style,
-            resume_path=str(resume_path),
-            summary_path=str(summary_path),
-            total_facts=len(facts),
-            verified_facts=len(verified),
-            missing_info=missing,
+        warnings = []
+        if missing:
+            warnings.append(f"缺失信息：{', '.join(missing)}")
+
+        md = make_agent_markdown(
+            agent_name="履历杰",
+            task=f"生成{style}简历",
+            summary=f"已生成 {style} 风格简历，使用 {len(verified)} 条有证据的事实",
+            sections=sections,
+            warnings=warnings if warnings else None,
+            next_actions=["补齐缺失信息后可生成正式版"],
         )
+
+        result = AgentResult(
+            agent="resumejie",
+            agent_display_name="履历杰",
+            task=f"生成{style}简历",
+            status="ok",
+            summary=f"已生成 {style} 风格简历",
+            resume_files=[str(resume_path), str(summary_path)],
+            used_facts=[f for f in verified[:10]],
+            missing_info=missing,
+            artifacts=[str(resume_path), str(summary_path)],
+            user_visible_markdown=md,
+        )
+        return result.to_json()
 
     def _gen_internship(self, facts: list[dict], role: str | None) -> str:
         role_line = f"目标岗位：{role}" if role else ""

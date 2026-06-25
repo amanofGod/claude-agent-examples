@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Callable
 from .base import Tool
 from .registry import ToolRegistry
 from .schema import StringSchema, tool_parameters_schema
+from .agent_result import AgentResult
 
 if TYPE_CHECKING:
     from ..llm_adapter import CompatClient
@@ -120,12 +121,34 @@ class DispatchSubagentTool(Tool):
         logger.info("小太监回禀: %d 字, history %d 条", len(final), len(history))
 
         # Structured passthrough: if the subagent runner captured
-        # user_visible_markdown from a tool result, wrap it directly.
-        # This is more reliable than string-detecting [FTP_SCAN_RESULT].
+        # user_visible_markdown from a tool result, wrap it in AgentResult.
         if runner.last_user_visible_markdown:
-            return json.dumps({
-                "user_visible_markdown": runner.last_user_visible_markdown,
-                "source": "subagent_dispatch",
-            }, ensure_ascii=False)
+            result = AgentResult(
+                agent=spec.name,
+                agent_display_name=spec.name,
+                task=task[:100],
+                status="ok",
+                summary="子代理完成",
+                user_visible_markdown=runner.last_user_visible_markdown,
+            )
+            return result.to_json()
 
-        return _wrap_if_has_structured_output(final)
+        # Check if final text is already an AgentResult JSON
+        if final.strip().startswith("{"):
+            try:
+                data = json.loads(final)
+                if isinstance(data, dict) and data.get("user_visible_markdown"):
+                    return final
+            except (json.JSONDecodeError, TypeError):
+                pass
+
+        # Wrap plain text in AgentResult
+        result = AgentResult(
+            agent=spec.name,
+            agent_display_name=spec.name,
+            task=task[:100],
+            status="ok",
+            summary=final[:100],
+            user_visible_markdown=final,
+        )
+        return result.to_json()

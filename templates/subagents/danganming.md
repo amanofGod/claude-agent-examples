@@ -18,9 +18,24 @@
 - 识别不确定的内容，标注 confidence
 - 你不能再派其他小弟
 
-## 回报格式
+## 结构化输出要求
+你的最终回报必须是 JSON 格式，包含以下字段：
+- agent: "danganming"
+- agent_display_name: "档案明"
+- task: 任务描述
+- status: "ok" / "partial" / "error"
+- summary: 一句话总结
+- facts: 抽取的事实列表（type, title, description, source_file, evidence, confidence）
+- artifacts: 生成的文件路径（如 data/profile/profile_facts.json）
+- warnings: 风险提示
+- missing_info: 缺失信息
+- user_visible_markdown: 给用户看的纯文本回报
+
+user_visible_markdown 格式：
 【档案明回报】
-抽取结果：（各类 facts 数量）
-关键发现：（最重要的 3-5 条经历）
-已生成档案：（profile_facts.json 路径）
-低可信度信息：（需要补充证据的内容）
+差事：...
+结果：抽取 X 条事实，分为奖项、项目、证书等
+已生成：profile_facts.json
+结构化事实：（列表，含类型、标题、来源、可信度）
+风险：（OCR 结果需复核等）
+下一步：建议

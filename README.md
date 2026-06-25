@@ -215,3 +215,13 @@ python -m pytest tests/ -v
 - 每条简历事实带 `source_file` 和 `evidence`，不凭空编造
 - 默认本地轻量 OCR（RapidOCR），不需要外部 API key
 - 生成 `profile_facts.json` 结构化档案 + 多风格简历
+
+## Structured Agent Result Protocol
+
+所有子代理返回统一结构化结果，避免 LLM 编造：
+
+- `user_visible_markdown`：程序生成的纯文本回报，runner 直接输出，不经过 LLM 改写
+- `facts` / `actions` / `artifacts`：结构化数据，供后续 Agent 和程序使用
+- `debug JSON`：原始扫描/读取数据，保存到 `data/debug/`，不展示给用户
+
+工具返回 JSON 含 `user_visible_markdown` 时，runner 自动检测并直接输出，跳过 LLM。所有子代理共用同一套协议。

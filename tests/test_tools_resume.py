@@ -306,8 +306,8 @@ class TestGenerateResume:
             output_path=str(tmp_path / "out"),
         ))
         assert result["status"] == "ok"
-        assert Path(result["resume_path"]).exists()
-        content = Path(result["resume_path"]).read_text(encoding="utf-8")
+        assert Path(result["resume_files"][0]).exists()
+        content = Path(result["resume_files"][0]).read_text(encoding="utf-8")
         assert "云服务管理系统" in content
 
     def test_generate_project_based(self, profile_file, tmp_path):
@@ -318,7 +318,7 @@ class TestGenerateResume:
             output_path=str(tmp_path / "out"),
         ))
         assert result["status"] == "ok"
-        content = Path(result["resume_path"]).read_text(encoding="utf-8")
+        content = Path(result["resume_files"][0]).read_text(encoding="utf-8")
         assert "核心项目" in content
 
     def test_generate_concise(self, profile_file, tmp_path):
@@ -338,7 +338,7 @@ class TestGenerateResume:
             output_path=str(tmp_path / "out"),
         ))
         assert result["status"] == "ok"
-        content = Path(result["resume_path"]).read_text(encoding="utf-8")
+        content = Path(result["resume_files"][0]).read_text(encoding="utf-8")
         assert "面试" in content
 
     def test_missing_info_detected(self, tmp_path):
@@ -375,7 +375,7 @@ class TestGenerateResume:
             style="internship",
             output_path=str(tmp_path / "out"),
         ))
-        content = Path(result["resume_path"]).read_text(encoding="utf-8")
+        content = Path(result["resume_files"][0]).read_text(encoding="utf-8")
         assert "有证据项目" in content
         assert "无证据项目" not in content
 
