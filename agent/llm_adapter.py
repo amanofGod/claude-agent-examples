@@ -124,7 +124,8 @@ def _convert_history(history: list, system: str | None = None) -> list[dict]:
 
                     if btype == "text":
                         t = block.get("text", "") if isinstance(block, dict) else getattr(block, "text", "")
-                        text_parts.append(t)
+                        if t.strip():
+                            text_parts.append(t)
                     elif btype == "tool_use":
                         bid = block.get("id", "") if isinstance(block, dict) else getattr(block, "id", "")
                         name = block.get("name", "") if isinstance(block, dict) else getattr(block, "name", "")
