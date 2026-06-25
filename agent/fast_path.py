@@ -69,7 +69,7 @@ _DIR_PATS = [
     re.compile(r'(?:路径在这里|路径是这个|路径是|目录是|路径|目录)\s*(/\S+?)(?:\s|$)', re.I),
 ]
 _ID_PATS = [
-    re.compile(r'(?:学号是|学号|student)[\s是:：]*(\d{8,12})', re.I),
+    re.compile(r'(?:学号是|学号|student)[\s是:：]*[:：]?\s*(\d{8,12})', re.I),
     re.compile(r'\b(\d{8,12})\b'),  # bare student ID number
 ]
 
