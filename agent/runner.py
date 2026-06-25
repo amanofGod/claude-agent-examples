@@ -40,6 +40,7 @@ class AgentRunner:
         self.max_context = max_context
         self.compact_threshold = compact_threshold
         self.max_turns = max_turns
+        self.last_user_visible_markdown: str | None = None
 
     def step(self, history: list) -> str:
         """Run one full turn (user→...→final-text). Mutates `history` in place."""
@@ -90,7 +91,7 @@ class AgentRunner:
             tool_results = self._execute_tool_blocks(tool_blocks)
 
             # Check for program-generated user_visible_markdown in tool results
-            # If present, return it directly without LLM rewriting
+            # If present, store it and return directly without LLM rewriting
             for tr in tool_results:
                 content_str = tr.get("content", "")
                 if isinstance(content_str, str) and "user_visible_markdown" in content_str:
@@ -98,6 +99,7 @@ class AgentRunner:
                         import json as _json
                         data = _json.loads(content_str)
                         if isinstance(data, dict) and data.get("user_visible_markdown"):
+                            self.last_user_visible_markdown = data["user_visible_markdown"]
                             reply = data["user_visible_markdown"]
                             if self.memory_store:
                                 self.memory_store.append_history("assistant", reply)

@@ -9,6 +9,12 @@ logging.basicConfig(
     stream=sys.stderr,
 )
 
+# Suppress noisy HTTP client logs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("openai").setLevel(logging.WARNING)
+logging.getLogger("openai._base_client").setLevel(logging.WARNING)
+
 from .compactor import Compactor
 from .context import ContextBuilder
 from .loop import AgentLoop

@@ -118,4 +118,14 @@ class DispatchSubagentTool(Tool):
             return f"Error: subagent '{agent_type}' raised: {exc}"
 
         logger.info("小太监回禀: %d 字, history %d 条", len(final), len(history))
+
+        # Structured passthrough: if the subagent runner captured
+        # user_visible_markdown from a tool result, wrap it directly.
+        # This is more reliable than string-detecting [FTP_SCAN_RESULT].
+        if runner.last_user_visible_markdown:
+            return json.dumps({
+                "user_visible_markdown": runner.last_user_visible_markdown,
+                "source": "subagent_dispatch",
+            }, ensure_ascii=False)
+
         return _wrap_if_has_structured_output(final)
