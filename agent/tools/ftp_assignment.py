@@ -249,9 +249,10 @@ def _scan_directory(
 ) -> dict:
     """Scan a single assignment directory for matching submissions.
 
-    Supports two structures:
-    1. Files directly in the assignment directory matching the keyword.
-    2. A student personal subdirectory whose name matches the keyword.
+    Three strategies:
+    1. Direct file matches in this directory.
+    2. Student personal subdirectory whose name matches the keyword.
+    3. Recursive search into ALL subdirectories (for nested structures).
 
     Returns a structured dict with raw_dir_name, raw_dir_path, matched_files, etc.
     """
@@ -291,7 +292,7 @@ def _scan_directory(
             result["status"] = "submitted"
         return result
 
-    # Strategy 2: student personal subdirectory
+    # Strategy 2: student personal subdirectory (name matches keyword)
     subdirs = [
         (name, facts) for name, facts in entries
         if facts.get("type") == "dir" and name not in (".", "..")
@@ -341,6 +342,56 @@ def _scan_directory(
             result["status"] = "empty_dir"
             result["matched_by"] = "directory_name"
             result["error"] = f"学生目录 {sub_name} 存在但无文件"
+        return result
+
+    # Strategy 3: recursive into ALL subdirectories (for nested structures
+    # like "16/多节点部署OPENSTACK/2340231121-xxx.docx")
+    all_subdirs = [
+        (name, facts) for name, facts in entries
+        if facts.get("type") == "dir" and name not in (".", "..")
+    ]
+
+    nested_files = []
+    nested_dirs_scanned = []
+    for sub_name, _ in all_subdirs:
+        sub_path = f"{dir_path}/{sub_name}"
+        try:
+            ftp.cwd(sub_name)
+        except error_perm:
+            continue
+        nested_dirs_scanned.append(sub_name)
+
+        try:
+            sub_entries = _list_entries(ftp, ".")
+        except all_errors:
+            ftp.cwd("..")
+            continue
+
+        for name, facts in sub_entries:
+            if facts.get("type") == "dir" or name in (".", ".."):
+                continue
+            if keyword_lower not in name.lower():
+                continue
+            size = _get_file_size(ftp, name, facts)
+            nested_files.append({
+                "raw_file_name": name,
+                "raw_file_path": f"{sub_path}/{name}",
+                "file_size": size,
+                "file_size_display": _format_size(size),
+                "modify": facts.get("modify", "N/A"),
+            })
+        ftp.cwd("..")
+
+    if nested_files:
+        result["matched_files"] = nested_files
+        result["matched_by"] = "nested_directory"
+        result["scanned_nested_dirs"] = nested_dirs_scanned
+        if all(f["file_size"] is not None and f["file_size"] < min_size for f in nested_files):
+            result["status"] = "empty_file"
+        else:
+            result["status"] = "submitted"
+    else:
+        result["scanned_nested_dirs"] = nested_dirs_scanned
 
     return result
 
@@ -377,6 +428,8 @@ def format_ftp_scan_result(scan_data: dict) -> str:
 
         if d.get("error"):
             lines.append(f"  error: {d['error']}")
+        if d.get("scanned_nested_dirs"):
+            lines.append(f"  nested_dirs_scanned: {', '.join(d['scanned_nested_dirs'])}")
 
         if files:
             lines.append(f"  files ({len(files)}):")
@@ -597,26 +650,46 @@ class ScanFtpSubmissionsTool(Tool):
             )
 
         # Format output using programmatic formatter (no LLM fabrication)
-        output = format_ftp_scan_result(scan_data)
+        formatted = format_ftp_scan_result(scan_data)
 
         # Completeness check
         if expected_list:
             from ..ftp_profiles import check_completeness
             comp = check_completeness(results, expected_list, [submitter_keyword])
-            output += "\n\n── 交齐检查 ──\n"
-            output += f"预期作业: {comp['total_expected']} 项\n"
-            output += f"已交: {comp['submitted_count']} 项\n"
-            output += f"缺失: {comp['missing_count']} 项\n"
+            formatted += "\n\n── 交齐检查 ──\n"
+            formatted += f"预期作业: {comp['total_expected']} 项\n"
+            formatted += f"已交: {comp['submitted_count']} 项\n"
+            formatted += f"缺失: {comp['missing_count']} 项\n"
             if comp["missing_items"]:
-                output += f"缺失清单: {', '.join(comp['missing_items'])}\n"
+                formatted += f"缺失清单: {', '.join(comp['missing_items'])}\n"
             if comp["extra_items"]:
-                output += f"额外提交: {', '.join(comp['extra_items'])}\n"
+                formatted += f"额外提交: {', '.join(comp['extra_items'])}\n"
             if comp["missing_count"] == 0:
-                output += "结论: ✓ 全部交齐\n"
+                formatted += "结论: ✓ 全部交齐\n"
             else:
-                output += f"结论: ✗ 还差 {comp['missing_count']} 项\n"
+                formatted += f"结论: ✗ 还差 {comp['missing_count']} 项\n"
 
         if do_debug:
-            output += f"\n(debug: 原始数据已保存到 {debug_path})"
+            formatted += f"\n(debug: 原始数据已保存到 {debug_path})"
 
-        return output
+        # Build final output: structured JSON with user_visible_markdown
+        # The runner checks for user_visible_markdown and outputs it directly
+        # without letting the LLM rewrite it.
+        output_data = {
+            "scan_path": search_base,
+            "submitter_keyword": submitter_keyword,
+            "scanned_assignment_dirs_count": len(results),
+            "user_visible_markdown": formatted,
+            "debug_saved": do_debug,
+        }
+
+        # Save debug tool result
+        if do_debug:
+            debug_dir = Path("data/debug")
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            (debug_dir / "ftp_tool_result.json").write_text(
+                json.dumps(output_data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        return json.dumps(output_data, ensure_ascii=False)

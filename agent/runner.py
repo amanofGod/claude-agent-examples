@@ -89,6 +89,22 @@ class AgentRunner:
             tool_blocks = [block for block in message.content if block.type == "tool_use"]
             tool_results = self._execute_tool_blocks(tool_blocks)
 
+            # Check for program-generated user_visible_markdown in tool results
+            # If present, return it directly without LLM rewriting
+            for tr in tool_results:
+                content_str = tr.get("content", "")
+                if isinstance(content_str, str) and "user_visible_markdown" in content_str:
+                    try:
+                        import json as _json
+                        data = _json.loads(content_str)
+                        if isinstance(data, dict) and data.get("user_visible_markdown"):
+                            reply = data["user_visible_markdown"]
+                            if self.memory_store:
+                                self.memory_store.append_history("assistant", reply)
+                            return reply
+                    except (ValueError, TypeError):
+                        pass
+
             history.append({"role": "user", "content": tool_results})
 
     def _execute_tool_blocks(self, tool_blocks: list) -> list[dict]:

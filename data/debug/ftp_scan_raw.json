@@ -35,9 +35,27 @@
     {
       "raw_dir_name": "16",
       "raw_dir_path": "/2026OPENSTACK管理平台/一班/16",
-      "status": "not_found",
-      "matched_by": null,
-      "matched_files": []
+      "status": "submitted",
+      "matched_by": "nested_directory",
+      "matched_files": [
+        {
+          "raw_file_name": "2340231121-郭润炜-多节点部署OPENSTACK平台实验报告(新).docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/16/多节点部署OPENSTACK/2340231121-郭润炜-多节点部署OPENSTACK平台实验报告(新).docx",
+          "file_size": 2486835,
+          "file_size_display": "2486835 字节",
+          "modify": "20260622011740.706"
+        },
+        {
+          "raw_file_name": "2340231121-郭润炜-多节点部署OPENSTACK平台实验报告.docx",
+          "raw_file_path": "/2026OPENSTACK管理平台/一班/16/多节点部署OPENSTACK/2340231121-郭润炜-多节点部署OPENSTACK平台实验报告.docx",
+          "file_size": 2511469,
+          "file_size_display": "2511469 字节",
+          "modify": "20260615022635.243"
+        }
+      ],
+      "scanned_nested_dirs": [
+        "多节点部署OPENSTACK"
+      ]
     },
     {
       "raw_dir_name": "17综合实验",

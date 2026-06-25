@@ -6,6 +6,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import json as _json
+
+
+def _extract_markdown(result_str):
+    """Extract user_visible_markdown from tool JSON output."""
+    try:
+        data = _json.loads(result_str)
+        return data.get("user_visible_markdown", result_str)
+    except (ValueError, TypeError):
+        return result_str
+
+
 from agent.tools.ftp_assignment import (
     CheckFtpAssignmentTool,
     ScanFtpSubmissionsTool,
@@ -175,12 +187,13 @@ class TestScanFtpSubmissionsTool:
         with patch("agent.tools.ftp_assignment._list_entries", side_effect=list_side_effect):
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭")
+        md = _extract_markdown(result)
 
-        assert "submitted=1" in result
-        assert "not_found=1" in result
-        assert "lab01" in result
-        assert "lab02" in result
-        assert "小郭_lab01.zip" in result
+        assert "submitted=1" in md
+        assert "not_found=1" in md
+        assert "lab01" in md
+        assert "lab02" in md
+        assert "小郭_lab01.zip" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -198,9 +211,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭", min_size_bytes=1)
+        md = _extract_markdown(result)
 
-        assert "empty=1" in result
-        assert "empty_file" in result
+        assert "empty=1" in md
+        assert "empty_file" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -216,9 +230,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="小郭")
+        md = _extract_markdown(result)
 
-        assert "submitted=1" in result
-        assert "实验1" in result
+        assert "submitted=1" in md
+        assert "实验1" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -234,9 +249,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜")
+        md = _extract_markdown(result)
 
-        assert "submitted=1" in result
-        assert "郭润炜_作业1.zip" in result
+        assert "submitted=1" in md
+        assert "郭润炜_作业1.zip" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -253,8 +269,9 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
+        md = _extract_markdown(result)
 
-        assert "8192 字节" in result
+        assert "8192 字节" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -278,8 +295,9 @@ class TestScanFtpSubmissionsTool:
         with patch("agent.tools.ftp_assignment._list_entries", side_effect=list_side_effect):
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
+        md = _extract_markdown(result)
 
-        assert "1024 字节" in result
+        assert "1024 字节" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -296,9 +314,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
+        md = _extract_markdown(result)
 
-        assert "error=1" in result
-        assert "submitted=1" in result
+        assert "error=1" in md
+        assert "submitted=1" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -314,15 +333,17 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
+        md = _extract_markdown(result)
 
-        assert "password" not in result.lower()
-        assert mock_cfg.return_value["password"] not in result
+        assert "password" not in md.lower()
+        assert mock_cfg.return_value["password"] not in md
 
     def test_empty_keyword(self):
         tool = ScanFtpSubmissionsTool()
         result = tool.execute(submitter_keyword="")
-        assert "Error" in result
-        assert "submitter_keyword" in result
+        md = _extract_markdown(result)
+        assert "Error" in md
+        assert "submitter_keyword" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -332,7 +353,8 @@ class TestScanFtpSubmissionsTool:
 
         tool = ScanFtpSubmissionsTool()
         result = tool.execute(submitter_keyword="student")
-        assert "Error" in result
+        md = _extract_markdown(result)
+        assert "Error" in md
         assert "连接失败" in result
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
@@ -346,8 +368,9 @@ class TestScanFtpSubmissionsTool:
             mock_list.return_value = [("readme.txt", {"type": "file"})]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student")
+        md = _extract_markdown(result)
 
-        assert "没有子文件夹" in result
+        assert "没有子文件夹" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -365,9 +388,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="student", min_size_bytes=0)
+        md = _extract_markdown(result)
 
-        assert "大小未知" in result
-        assert "submitted=1" in result
+        assert "大小未知" in md
+        assert "submitted=1" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -397,11 +421,12 @@ class TestScanFtpSubmissionsTool:
 
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜", min_size_bytes=1)
+        md = _extract_markdown(result)
 
-        assert "submitted=2" in result
-        assert "not_found=0" in result
-        assert "2340231121 郭润炜/实验报告.docx" in result
-        assert "directory_name" in result
+        assert "submitted=2" in md
+        assert "not_found=0" in md
+        assert "2340231121 郭润炜/实验报告.docx" in md
+        assert "directory_name" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -422,9 +447,10 @@ class TestScanFtpSubmissionsTool:
             ]
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="郭润炜")
+        md = _extract_markdown(result)
 
-        assert "empty" in result
-        assert "无文件" in result
+        assert "empty" in md
+        assert "无文件" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -445,9 +471,10 @@ class TestScanFtpSubmissionsTool:
 
             tool = ScanFtpSubmissionsTool()
             result = tool.execute(submitter_keyword="2340231121", min_size_bytes=1)
+        md = _extract_markdown(result)
 
-        assert "submitted=1" in result
-        assert "2340231121 郭润炜" in result
+        assert "submitted=1" in md
+        assert "2340231121 郭润炜" in md
 
 
 # ── CheckFtpAssignmentTool (existing, regression) ─────────────────
@@ -466,8 +493,9 @@ class TestCheckFtpAssignmentTool:
 
         tool = CheckFtpAssignmentTool()
         result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "1 个匹配文件" in result
-        assert "2024001_lab01.zip" in result
+        md = _extract_markdown(result)
+        assert "1 个匹配文件" in md
+        assert "2024001_lab01.zip" in md
 
     @patch("agent.tools.ftp_assignment._connect_ftp")
     @patch("agent.tools.ftp_assignment._get_ftp_config")
@@ -479,7 +507,8 @@ class TestCheckFtpAssignmentTool:
 
         tool = CheckFtpAssignmentTool()
         result = tool.execute(student_id="2024001", assignment_keyword="lab01")
-        assert "未找到" in result
+        md = _extract_markdown(result)
+        assert "未找到" in md
 
     def test_empty_student_id(self):
         tool = CheckFtpAssignmentTool()
